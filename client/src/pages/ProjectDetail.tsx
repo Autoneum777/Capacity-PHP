@@ -1,5 +1,6 @@
 import { Fragment, forwardRef, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
-import { useParams, Link, useLocation } from 'react-router-dom';
+import { useParams, Link, useLocation, useNavigate } from 'react-router-dom';
+import ProjectCopyModal from '../components/ProjectCopyModal';
 import { api } from '../api/client';
 import { confirmDelete } from '../confirmDelete';
 import SearchableSelect from '../components/SearchableSelect';
@@ -145,6 +146,7 @@ export default function ProjectDetail() {
             onGoToVolumes={() => setTab('wolumeny')}
             navigationSearch={location.search}
             rfqActivateGuardEnabled={rfqActivateGuardEnabled}
+            copyEnabled={scenarioIdFromSearch == null}
           />
         )}
         {tab === 'wolumeny' && (
@@ -883,6 +885,7 @@ function ProjectDescTab({
   onGoToVolumes,
   navigationSearch,
   rfqActivateGuardEnabled,
+  copyEnabled,
 }: {
   project: any;
   onUpdate: () => void;
@@ -890,8 +893,14 @@ function ProjectDescTab({
   navigationSearch: string;
   /** false w podglądzie scenariusza (?scenarioId=) — bez modala RFQ przy aktywacji */
   rfqActivateGuardEnabled: boolean;
+  /** false w podglądzie scenariusza — bez kopiowania projektu */
+  copyEnabled: boolean;
 }) {
   const { t, te } = useI18n();
+  const { hasPermission } = useAuth();
+  const navigate = useNavigate();
+  const [copyOpen, setCopyOpen] = useState(false);
+  const canCopyProject = copyEnabled && hasPermission('projects.copy');
   const [editing, setEditing] = useState(false);
   const [eopExtension, setEopExtension] = useState('');
   const [saving, setSaving] = useState(false);
@@ -1067,6 +1076,30 @@ function ProjectDescTab({
         onConfirmActivateProject={confirmActivateProjectAfterRfq}
         projectActivateSaving={projectActivateSaving}
       />
+      {canCopyProject && (
+        <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid #eee' }}>
+          <strong>{t('projectCopy.sectionTitle')}</strong>
+          <p style={{ margin: '4px 0 8px', fontSize: 13, color: '#666' }}>{t('projectCopy.sectionHint')}</p>
+          <button
+            type="button"
+            onClick={() => setCopyOpen(true)}
+            style={{ padding: '0.35rem 0.75rem', background: 'var(--cap-green)', color: 'white', border: 'none', borderRadius: 4, cursor: 'pointer' }}
+          >
+            {t('projectCopy.button')}
+          </button>
+        </div>
+      )}
+      {copyOpen && (
+        <ProjectCopyModal
+          open
+          project={project}
+          onClose={() => setCopyOpen(false)}
+          onCreated={(newId) => {
+            setCopyOpen(false);
+            navigate(`/projekty/${newId}${navigationSearch}`);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -2250,7 +2283,26 @@ function PartVolumeRow({
     });
     scheduleAutoSave();
   };
-  const getRowForYear = (year: number) => volumeByYear.find((r) => r.year === year) ?? { year, volume_value: 0, volume_unit: 'annual' as const };
+  const parsedDefaultVolume = (): number | null => {
+    if (defaultVolumeValue === '' || isNaN(Number(defaultVolumeValue))) return null;
+    const n = Number(defaultVolumeValue);
+    return n >= 0 ? n : null;
+  };
+
+  const defaultRowForYear = (year: number) => {
+    const v = parsedDefaultVolume();
+    if (v != null) {
+      return {
+        year,
+        volume_value: v,
+        volume_unit: defaultVolumeUnit,
+        volume_origin: 'default_all_years' as VolumeOrigin,
+      };
+    }
+    return { year, volume_value: 0, volume_unit: 'annual' as const, volume_origin: undefined as VolumeOrigin | undefined };
+  };
+
+  const getRowForYear = (year: number) => volumeByYear.find((r) => r.year === year) ?? defaultRowForYear(year);
 
   const applyDefaultVolumeToAllYearsInTable = () => {
     const v = Number(defaultVolumeValue);
@@ -2269,8 +2321,17 @@ function PartVolumeRow({
       return r.volume_value !== v || r.volume_unit !== unit;
     });
     if (wouldOverwrite && !window.confirm(t('projectDetailExtra.overwriteAllYears'))) return;
-    setVolumeByYear([]);
-    saveStateRef.current = { ...saveStateRef.current, volumeByYear: [] };
+    const yearSet = new Set(yearsForOverride);
+    const kept = volumeByYear.filter((r) => !yearSet.has(r.year));
+    const applied = yearsForOverride.map((year) => ({
+      year,
+      volume_value: v,
+      volume_unit: unit,
+      volume_origin: 'default_all_years' as const,
+    }));
+    const next = [...kept, ...applied].sort((a, b) => a.year - b.year);
+    setVolumeByYear(next);
+    saveStateRef.current = { ...saveStateRef.current, volumeByYear: next, defaultVolumeValue: String(v), defaultVolumeUnit: unit };
     scheduleAutoSave();
   };
 
@@ -2444,7 +2505,7 @@ function PartVolumeRow({
     if (mode !== 'override' || yearsForOverride.length === 0) return;
     setVolumeByYear((prev) => {
       const existing = new Set(prev.map((r) => r.year));
-      const toAdd = yearsForOverride.filter((y) => !existing.has(y)).map((year) => ({ year, volume_value: 0, volume_unit: 'annual' as const }));
+      const toAdd = yearsForOverride.filter((y) => !existing.has(y)).map((year) => defaultRowForYear(year));
       if (toAdd.length === 0) return prev;
       return [...prev, ...toAdd].sort((a, b) => a.year - b.year);
     });

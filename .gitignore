@@ -25,6 +25,7 @@ client/vite.config.d.ts
 # Uploaded attachments and backups
 /attachments/
 /backups/
+/layout/*.pdf
 /załączniki/
 
 # Env overrides with secrets (keep committed .env.production / .env.development templates)

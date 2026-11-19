@@ -16,6 +16,22 @@ export type LoadVisualSettings = {
   danger_color: string;
 };
 
+export const defaultLoadVisualSettings: LoadVisualSettings = {
+  colorize_load_cells: true,
+  ok_enabled: true,
+  ok_from: 0,
+  ok_to: 79.99,
+  ok_color: '#c8e6c9',
+  warn_enabled: true,
+  warn_from: 80,
+  warn_to: 99.99,
+  warn_color: '#fff9c4',
+  danger_enabled: true,
+  danger_from: 100,
+  danger_to: 1000000,
+  danger_color: '#ffcdd2',
+};
+
 export function loadColor(percent: number, visual: LoadVisualSettings): string {
   if (!visual.colorize_load_cells) return '#ffffff';
   if (visual.ok_enabled && percent >= visual.ok_from && percent <= visual.ok_to) return visual.ok_color;

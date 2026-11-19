@@ -108,6 +108,8 @@ export const pl: TranslationTree = {
     databaseSettingsDesc: 'Dotychczasowa zakładka ustawień: dni robocze, fazy procesu i detale.',
     adminSettings: 'Ustawienia administracyjne',
     adminSettingsDesc: 'Backup bazy: częstotliwość, lokalizacja plików i ręczne tworzenie kopii.',
+    floorLayout: 'Layout zakładu',
+    floorLayoutDesc: 'Plan PDF z polami przypisanymi do numerów linii i podglądem obciążenia z kalkulatora.',
     attachments: 'Załączniki',
     attachmentsDesc:
       'Zestawienie wszystkich załączników użytych w aplikacji wraz z lokalizacją na dysku.',

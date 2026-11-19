@@ -22,6 +22,8 @@ export type BreakdownFetchParams = {
   settingsProfile?: 'capacity' | 'ocu';
   dimFilters?: DimFiltersState;
   includeRfqOperationIds?: number[];
+  /** Wybrane grupy maszyn (puste = bez filtra). */
+  groupIds?: number[];
 };
 
 export type BreakdownSeriesKey =
@@ -53,6 +55,7 @@ export function breakdownFetchParamsToApi(fetchParams: BreakdownFetchParams) {
     callOffComparisonId: fetchParams.callOffComparisonId,
     settingsProfile: fetchParams.settingsProfile,
     includeRfqOperationIds: joinCsvFilterNumbers(fetchParams.includeRfqOperationIds ?? []),
+    groupIds: joinCsvFilterNumbers(fetchParams.groupIds ?? []),
     ...buildDimensionApiParams(fetchParams.dimFilters ?? EMPTY_DIM_FILTERS),
   };
 }

@@ -7,7 +7,7 @@ const SESSION_TTL_SECONDS = 14 * 24 * 60 * 60;
 const ADMIN_PERMISSIONS = [
     'calculator.view', 'calculator.download',
     'machines.view', 'machines.details', 'machines.change_status', 'machines.edit', 'machines.delete', 'machines.download',
-    'projects.view', 'projects.details', 'projects.change_status', 'projects.edit', 'projects.delete', 'projects.create_rfq',
+    'projects.view', 'projects.details', 'projects.change_status', 'projects.edit', 'projects.delete', 'projects.create_rfq', 'projects.copy',
     'designations.view', 'designations.edit', 'designations.delete', 'designations.download',
     'scenarios.view', 'scenarios.edit', 'scenarios.delete', 'scenarios.download', 'scenarios.view_confidential',
     'call_offs.view', 'call_offs.edit', 'call_offs.delete', 'call_offs.download',

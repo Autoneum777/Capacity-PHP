@@ -108,6 +108,8 @@ export const en: TranslationTree = {
     databaseSettingsDesc: 'Working days, process phases, and parts catalog.',
     adminSettings: 'Administrative settings',
     adminSettingsDesc: 'Database backup: frequency, file location, and manual backups.',
+    floorLayout: 'Plant layout',
+    floorLayoutDesc: 'PDF plan with regions mapped to line numbers and calculator load on hover.',
     attachments: 'Attachments',
     attachmentsDesc: 'Inventory of all attachments used in the application, including disk locations.',
     attachmentsIntro:

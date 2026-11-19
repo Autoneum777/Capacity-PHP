@@ -108,6 +108,8 @@ export const de: TranslationTree = {
     databaseSettingsDesc: 'Arbeitstage, Prozessphasen und Teilekatalog.',
     adminSettings: 'Administrative Einstellungen',
     adminSettingsDesc: 'Datenbank-Backup: Häufigkeit, Speicherort und manuelle Sicherungen.',
+    floorLayout: 'Werkslayout',
+    floorLayoutDesc: 'PDF-Plan mit Bereichen für Liniennummern und Rechner-Auslastung beim Hover.',
     attachments: 'Anhänge',
     attachmentsDesc: 'Übersicht aller in der Anwendung verwendeten Anhänge inklusive Speicherort.',
     attachmentsIntro:

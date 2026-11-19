@@ -31,6 +31,7 @@ const AdminSettings = lazy(() => import('./pages/AdminSettings'));
 const AdminAttachments = lazy(() => import('./pages/AdminAttachments'));
 const AdminOcuData = lazy(() => import('./pages/AdminOcuData'));
 const AdminDataVisualization = lazy(() => import('./pages/AdminDataVisualization'));
+const AdminFloorLayout = lazy(() => import('./pages/AdminFloorLayout'));
 const AdminUsers = lazy(() => import('./pages/AdminUsers'));
 const AdminRoles = lazy(() => import('./pages/AdminRoles'));
 const UsersAndPermissions = lazy(() => import('./pages/UsersAndPermissions'));
@@ -257,6 +258,14 @@ function AppShell() {
                       element={
                         <ProtectedRoute permission="admin_attachments.view">
                           <AdminAttachments />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route
+                      path="/administracja/layout"
+                      element={
+                        <ProtectedRoute permission="admin_settings.view">
+                          <AdminFloorLayout />
                         </ProtectedRoute>
                       }
                     />

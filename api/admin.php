@@ -230,6 +230,10 @@ function admin_machine_label(array $row): string
 
 function handle_admin(string $method, string $path): bool
 {
+    require_once __DIR__ . '/floor_layout.php';
+    if (floor_layout_handle($method, $path)) {
+        return true;
+    }
     if (str_starts_with($path, '/admin/')) {
         return admin_handle_admin($method, $path);
     }

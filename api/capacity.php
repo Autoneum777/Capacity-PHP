@@ -1070,6 +1070,29 @@ function calculator_statuses(): array
     return array_values(array_unique($out));
 }
 
+/**
+ * Maszyny należące do wybranych grup maszyn (groupIds=1,2 — suma członków grup).
+ * null = brak filtra grup. Definicje grup są zawsze czytane z głównej bazy (także przy scenariuszu).
+ */
+function calculator_group_machine_ids(): ?array
+{
+    $groupIds = [];
+    foreach (calc_csv_list('groupIds') as $part) {
+        if (ctype_digit($part) && (int) $part > 0) {
+            $groupIds[(int) $part] = true;
+        }
+    }
+    if ($groupIds === []) {
+        return null;
+    }
+    $ids = array_keys($groupIds);
+    $stmt = open_database()->prepare(
+        'SELECT DISTINCT machine_id FROM machine_group_members WHERE group_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')'
+    );
+    $stmt->execute($ids);
+    return array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+}
+
 function calculator_machine_ids(PDO $pdo): ?array
 {
     $clients = [];
@@ -1110,6 +1133,10 @@ function calculator_machine_ids(PDO $pdo): ?array
             }
         }
         $ids = $ids === null ? $matched : array_values(array_intersect($ids, $matched));
+    }
+    $groupMachines = calculator_group_machine_ids();
+    if ($groupMachines !== null) {
+        $ids = $ids === null ? $groupMachines : array_values(array_intersect($ids, $groupMachines));
     }
     return $ids;
 }
@@ -1672,8 +1699,8 @@ function calculator_breakdown(PDO $pdo): array
     if ($line !== '' && $hasMachine) {
         json_response(400, ['error' => 'Provide line or machineId, not both']);
     }
-    if ($line === '' && !$hasMachine) {
-        json_response(400, ['error' => 'Provide line or machineId']);
+    if ($line === '' && !$hasMachine && calc_csv_list('groupIds') === []) {
+        json_response(400, ['error' => 'Provide line, machineId or groupIds']);
     }
     $allowed = ['production', 'contract', 'scenario_production', 'scenario_contract', 'call_off'];
     $keys = [];

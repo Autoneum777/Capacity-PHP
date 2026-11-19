@@ -5,6 +5,49 @@ import type { Locale } from '../i18n/types';
 const ENV_API = (import.meta.env.VITE_API_BASE ?? '').toString().trim().replace(/\/+$/, '');
 const BASE = ENV_API || '/api';
 
+export type FloorLayoutRegion = {
+  id: string;
+  lineNumber: string;
+  page: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  fillColor: string;
+  fillOpacity: number;
+  lineLabelFontSize?: number;
+  lineLabelColor?: string;
+};
+
+export type FloorLayoutVersionMeta = {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  hasPdf: boolean;
+};
+
+export type FloorLayoutCatalog = {
+  defaultVersionId: string;
+  versions: FloorLayoutVersionMeta[];
+};
+
+export type FloorLayoutDefaults = {
+  fillColor: string;
+  fillOpacity: number;
+  lineLabelFontSize: number;
+  lineLabelColor: string;
+  loadVisual?: import('../utils/loadCellColors').LoadVisualSettings;
+};
+
+export type FloorLayoutPayload = {
+  versionId: string;
+  hasPdf: boolean;
+  regions: FloorLayoutRegion[];
+  defaults: FloorLayoutDefaults;
+  catalog?: FloorLayoutCatalog;
+};
+
 function apiLocale(): Locale {
   const v = loadStoredLocale();
   return v === 'pl' || v === 'en' || v === 'de' ? v : 'en';
@@ -739,6 +782,76 @@ export const api = {
         backup_at?: string;
       };
     },
+    floorLayout: {
+      listVersions: () => request<FloorLayoutCatalog>('/admin/floor-layout/versions'),
+      get: (params?: { versionId?: string }) => {
+        const q = toQuery({ versionId: params?.versionId });
+        return request<FloorLayoutPayload>(`/admin/floor-layout${q}`);
+      },
+      createVersion: (body: { name?: string }) =>
+        request<FloorLayoutPayload>('/admin/floor-layout/versions', { method: 'POST', body: JSON.stringify(body) }),
+      updateVersion: (versionId: string, body: { name?: string; setAsDefault?: boolean }) =>
+        request<{ catalog: FloorLayoutCatalog }>(`/admin/floor-layout/versions/${encodeURIComponent(versionId)}`, {
+          method: 'PUT',
+          body: JSON.stringify(body),
+        }),
+      deleteVersion: (versionId: string) =>
+        request<{ catalog: FloorLayoutCatalog }>(`/admin/floor-layout/versions/${encodeURIComponent(versionId)}`, {
+          method: 'DELETE',
+        }),
+      save: (body: {
+        versionId: string;
+        regions?: FloorLayoutRegion[];
+        defaults?: Partial<FloorLayoutDefaults>;
+        setAsDefault?: boolean;
+      }) => request<FloorLayoutPayload>('/admin/floor-layout', { method: 'PUT', body: JSON.stringify(body) }),
+      uploadPdf: async (file: File, versionId: string) => {
+        const fd = new FormData();
+        fd.append('file', file);
+        const q = toQuery({ versionId });
+        let res: Response;
+        try {
+          res = await fetch(`${BASE}/admin/floor-layout/pdf${q}`, { method: 'POST', body: fd, credentials: 'include' });
+        } catch (e) {
+          throw mapFetchFailure(e);
+        }
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw friendlyHttpError(res, (data as { error?: string }).error);
+        return data as FloorLayoutPayload;
+      },
+      fetchPdfBlob: async (versionId: string) => {
+        const q = toQuery({ versionId });
+        let res: Response;
+        try {
+          res = await fetch(`${BASE}/admin/floor-layout/pdf${q}`, { credentials: 'include', cache: 'no-store' });
+        } catch (e) {
+          throw mapFetchFailure(e);
+        }
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw friendlyHttpError(res, (data as { error?: string }).error);
+        }
+        return res.blob();
+      },
+      lineOptions: (params?: { scenarioId?: number }) => {
+        const q = toQuery({ scenarioId: params?.scenarioId });
+        return request<{ lines: string[] }>(`/admin/floor-layout/lines${q}`);
+      },
+      lineCapacity: (params?: { year?: number; scenarioId?: number; useContractualVolumes?: boolean }) => {
+        const q = toQuery({
+          year: params?.year,
+          scenarioId: params?.scenarioId,
+          useContractualVolumes: params?.useContractualVolumes ? '1' : undefined,
+        });
+        return request<{
+          year: number;
+          lines: Record<
+            string,
+            { line: string; load_percent: number; detail_breakdown: { project_label: string; detail_label: string; contribution_percent: number; has_rfq?: boolean }[] }
+          >;
+        }>(`/admin/floor-layout/line-capacity${q}`);
+      },
+    },
   },
   settings: {
     list: () => request<any[]>('/settings'),
@@ -1069,6 +1182,21 @@ export const api = {
     create: (body: any) => request<any>('/projects', { method: 'POST', body: JSON.stringify(body) }),
     update: (id: number, body: any) => request<any>(`/projects/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
     delete: (id: number) => request<void>(`/projects/${id}`, { method: 'DELETE' }),
+    copy: (
+      id: number,
+      body: {
+        name: string;
+        client?: string;
+        sop?: string;
+        eop?: string;
+        part_ids?: number[];
+        operation_ids?: number[];
+        include: {
+          parts: boolean;
+          operations: boolean;
+        };
+      }
+    ) => request<any>(`/projects/${id}/copy`, { method: 'POST', body: JSON.stringify(body) }),
     addPart: (projectId: number, body: any) => request<any>(`/projects/${projectId}/parts`, { method: 'POST', body: JSON.stringify(body) }),
     updatePart: (projectId: number, partId: number, body: any) => request<any>(`/projects/${projectId}/parts/${partId}`, { method: 'PUT', body: JSON.stringify(body) }),
     getPartVolumes: (projectId: number, partId: number) => request<{ year: number; volume_value: number; volume_unit: string }[]>(`/projects/${projectId}/parts/${partId}/volumes`),
@@ -1413,6 +1541,7 @@ export const api = {
       callOffComparisonId?: number;
       machineStatus?: 'active' | 'inactive' | 'RFQ' | 'all';
       machineStatuses?: string;
+      groupIds?: string;
       settingsProfile?: 'capacity' | 'ocu';
       includeRfqOperationIds?: string;
       widthOp?: 'gte' | 'lte';
@@ -1427,6 +1556,7 @@ export const api = {
       const q = new URLSearchParams();
       q.set('year', String(params.year));
       q.set('series', params.series);
+      if (params.groupIds) q.set('groupIds', params.groupIds);
       if (params.month != null) q.set('month', String(params.month));
       if (params.week != null) q.set('week', String(params.week));
       if (params.line) q.set('line', params.line);

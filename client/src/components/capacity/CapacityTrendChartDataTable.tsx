@@ -14,7 +14,8 @@ export type CapacityBreakdownSeriesKey =
   | 'call_off';
 
 export type ChartBreakdownScope = {
-  kind: 'line' | 'machine';
+  /** `group` — grupa maszyn; zakres wynika z `fetchParams.groupIds`. */
+  kind: 'line' | 'machine' | 'group';
   line?: string;
   machineId?: number;
   fetchParams: BreakdownFetchParams;

@@ -110,8 +110,9 @@ import {
 } from '../utils/dataVizPeriodRange';
 import { buildPeriodTrendBundle, buildCallOffPeriodTrendBundle } from '../utils/capacityPeriodTrendBundle';
 import { callOffCompareSeriesStyle } from '../utils/dataVizColors';
+import DataVizFloorLayoutTab from '../components/floorLayout/DataVizFloorLayoutTab';
 
-type TabId = 'lines' | 'machines' | 'analytics';
+type TabId = 'lines' | 'machines' | 'analytics' | 'layout';
 type MachineStatusFilter = 'active' | 'inactive' | 'RFQ' | 'all';
 
 const panelStyle: React.CSSProperties = {
@@ -248,6 +249,8 @@ export default function AdminDataVisualization() {
   const [machineStatus, setMachineStatus] = useState<MachineStatusFilter[]>(['active']);
   const [typeFilter, setTypeFilter] = useState<string[]>([]);
   const [clientFilter, setClientFilter] = useState<string[]>([]);
+  const [machineGroups, setMachineGroups] = useState<{ id: number; name: string; machineIds: number[] }[]>([]);
+  const [selectedGroupIds, setSelectedGroupIds] = useState<Set<number>>(new Set());
   const [machineTypes, setMachineTypes] = useState<string[]>([]);
   const [clients, setClients] = useState<string[]>([]);
   const [rfqTree, setRfqTree] = useState<RfqFilterTree | null>(null);
@@ -322,7 +325,6 @@ export default function AdminDataVisualization() {
 
   const effectiveYearFrom = Math.min(yearFrom ?? calendarYear() - 1, yearTo ?? calendarYear() + 10);
   const effectiveYearTo = Math.max(yearFrom ?? calendarYear() - 1, yearTo ?? calendarYear() + 10);
-
   const setRangeModeExclusive = useCallback((mode: DataVizRangeMode) => {
     setRangeMode(mode);
     if (mode === 'month') {
@@ -527,6 +529,16 @@ export default function AdminDataVisualization() {
       .catch(() => setScenarios([]));
     api.machines.types().then(setMachineTypes).catch(() => setMachineTypes([]));
     api.projects.clients().then(setClients).catch(() => setClients([]));
+    api.machineGroups
+      .list()
+      .then((data) =>
+        setMachineGroups(
+          Array.isArray(data)
+            ? data.map((g) => ({ id: g.id, name: g.name, machineIds: (g.machines ?? []).map((m) => m.id) }))
+            : []
+        )
+      )
+      .catch(() => setMachineGroups([]));
     api.projects
       .rfqFilterTree()
       .then((res) => setRfqTree({ clients: res.clients ?? [] }))
@@ -941,6 +953,36 @@ export default function AdminDataVisualization() {
   const machinesProd = prod?.machines ?? [];
   const lines = useMemo(() => uniqueLines(machinesProd), [machinesProd]);
 
+  /** Te same maszyny i agregacja co wykresy linii (max średnia wg typu). */
+  const layoutCapacitySource = useMemo(() => {
+    if (singleCallOffMode && showCallOff && callOff?.machines?.length) {
+      return { machines: callOff.machines, callOffBundle: callOff };
+    }
+    if (singleScenarioMode && showScenarioProduction && scenarioProd?.machines?.length) {
+      return { machines: scenarioProd.machines, callOffBundle: null as CapacityTrendBundle | null };
+    }
+    if (singleScenarioMode && showScenarioContract && !showProduction && scenarioContract?.machines?.length) {
+      return { machines: scenarioContract.machines, callOffBundle: null };
+    }
+    if (showContract && !showProduction && contract?.machines?.length) {
+      return { machines: contract.machines, callOffBundle: null };
+    }
+    return { machines: machinesProd, callOffBundle: null };
+  }, [
+    singleCallOffMode,
+    showCallOff,
+    callOff,
+    singleScenarioMode,
+    showScenarioProduction,
+    showScenarioContract,
+    showProduction,
+    scenarioProd?.machines,
+    scenarioContract?.machines,
+    showContract,
+    contract?.machines,
+    machinesProd,
+  ]);
+
   const dimFieldsMissingData = useMemo(
     () => dimFilterFieldsMissingInData(dimFilters, machineDimLookup),
     [dimFilters, machineDimLookup]
@@ -1034,7 +1076,7 @@ export default function AdminDataVisualization() {
     getProd: (year: number) => number | null,
     getContract: (year: number) => number | null,
     _getCallOff?: (year: number) => number | null,
-    scope?: { line?: string; machineId?: number }
+    scope?: { line?: string; machineId?: number; machineIds?: number[] }
   ): TrendSeriesDef[] => {
     const out: TrendSeriesDef[] = [];
     const rfqLabel = rfqProjectsLabel(scope);
@@ -1057,6 +1099,9 @@ export default function AdminDataVisualization() {
             if (scope?.line != null) {
               return lineLoadPercent(contractNoRfq?.machines ?? [], scope.line, year);
             }
+            if (scope?.machineIds != null) {
+              return machinesLoadPercent(contractNoRfq?.machines ?? [], scope.machineIds, year);
+            }
             return getContract(year);
           },
         });
@@ -1073,6 +1118,8 @@ export default function AdminDataVisualization() {
               without = m ? machineLoadPercent(m, year) : null;
             } else if (scope?.line != null) {
               without = lineLoadPercent(contractNoRfq?.machines ?? [], scope.line, year);
+            } else if (scope?.machineIds != null) {
+              without = machinesLoadPercent(contractNoRfq?.machines ?? [], scope.machineIds, year);
             }
             return loadDelta(withLoad, without);
           },
@@ -1101,6 +1148,9 @@ export default function AdminDataVisualization() {
             if (scope?.line != null) {
               return lineLoadPercent(prodNoRfq?.machines ?? [], scope.line, year);
             }
+            if (scope?.machineIds != null) {
+              return machinesLoadPercent(prodNoRfq?.machines ?? [], scope.machineIds, year);
+            }
             return getProd(year);
           },
         });
@@ -1117,6 +1167,8 @@ export default function AdminDataVisualization() {
               without = m ? machineLoadPercent(m, year) : null;
             } else if (scope?.line != null) {
               without = lineLoadPercent(prodNoRfq?.machines ?? [], scope.line, year);
+            } else if (scope?.machineIds != null) {
+              without = machinesLoadPercent(prodNoRfq?.machines ?? [], scope.machineIds, year);
             }
             return loadDelta(withLoad, without);
           },
@@ -1145,6 +1197,9 @@ export default function AdminDataVisualization() {
             if (scope?.line != null) {
               return callOffLoadPercent(co.bundle, year, { kind: 'line', line: scope.line });
             }
+            if (scope?.machineIds != null) {
+              return callOffLoadPercent(co.bundle, year, { kind: 'machines', machineIds: scope.machineIds });
+            }
             return null;
           },
         });
@@ -1166,6 +1221,9 @@ export default function AdminDataVisualization() {
               if (scope?.line != null) {
                 return lineLoadPercent(scen.contract.machines, scope.line, year);
               }
+              if (scope?.machineIds != null) {
+                return machinesLoadPercent(scen.contract.machines, scope.machineIds, year);
+              }
               return null;
             },
           });
@@ -1183,6 +1241,9 @@ export default function AdminDataVisualization() {
               }
               if (scope?.line != null) {
                 return lineLoadPercent(scen.prod.machines, scope.line, year);
+              }
+              if (scope?.machineIds != null) {
+                return machinesLoadPercent(scen.prod.machines, scope.machineIds, year);
               }
               return null;
             },
@@ -1671,6 +1732,33 @@ export default function AdminDataVisualization() {
     );
   })
     : [];
+
+  const groupCharts = machineGroups
+    .filter((g) => selectedGroupIds.has(g.id))
+    .map((g) => {
+      const series = baseSeriesForEntity(
+        `group_${g.id}`,
+        (year) => machinesLoadPercent(machinesProd, g.machineIds, year),
+        (year) => machinesLoadPercent(contract?.machines ?? [], g.machineIds, year),
+        undefined,
+        { machineIds: g.machineIds }
+      );
+      return (
+        <CapacityTrendChart
+          key={`group-${g.id}`}
+          title={t('dataVizGroups.chartTitle', { name: g.name })}
+          rows={buildTrendRows(chartPeriodIds, series, periodLabelById, periodMetaById)}
+          series={series}
+          emptyHint={t('dataVizGroups.emptyHint')}
+          breakdownScope={{ kind: 'group', fetchParams: { ...breakdownFetchParams, groupIds: [g.id] } }}
+          loadAxisRange={loadAxisRange}
+          metricMode={chartMetricMode}
+          chartType={chartType}
+          flexPercent={flexPercent}
+          rangeMode={rangeMode}
+        />
+      );
+    });
 
   const machineCharts = !machineChartCombined
     ? machinesProd
@@ -2986,6 +3074,7 @@ export default function AdminDataVisualization() {
         {tabBtn('lines', t('dataViz.tabLines'))}
         {tabBtn('machines', t('dataViz.tabMachines'))}
         {tabBtn('analytics', t('dataViz.tabAnalytics'))}
+        {tabBtn('layout', t('dataViz.tabLayout'))}
       </div>
 
       <DataLoadingOverlay active={dataVizBusy} label={t('common.recalculating')}>
@@ -3096,14 +3185,37 @@ export default function AdminDataVisualization() {
               />
             ))}
             {!lines.length && !dataVizBusy && <p style={{ fontSize: 13, color: '#888' }}>{t('dataViz.noLinesInData')}</p>}
+            <div style={{ marginTop: 14, paddingTop: 10, borderTop: '1px solid #eee' }}>
+              <strong style={{ fontSize: 14 }}>{t('dataVizGroups.title')}</strong>
+              <p style={{ margin: '6px 0 10px', fontSize: 12, color: '#777' }}>{t('dataVizGroups.hint')}</p>
+              {machineGroups.length === 0 ? (
+                <p style={{ fontSize: 13, color: '#888' }}>{t('dataVizGroups.none')}</p>
+              ) : (
+                machineGroups.map((g) => (
+                  <ChipToggle
+                    key={g.id}
+                    label={`${g.name} (${g.machineIds.length})`}
+                    checked={selectedGroupIds.has(g.id)}
+                    onChange={(on) => {
+                      setSelectedGroupIds((prev) => {
+                        const next = new Set(prev);
+                        if (on) next.add(g.id);
+                        else next.delete(g.id);
+                        return next;
+                      });
+                    }}
+                  />
+                ))
+              )}
+            </div>
           </div>
           <div data-viz-export-panel="lines">
-            {selectedLines.size === 0 ? (
+            {selectedLines.size === 0 && selectedGroupIds.size === 0 ? (
               <p style={{ color: '#888' }}>{t('dataViz.selectOneLine')}</p>
             ) : (
               <>
                 <ChartViewToolbar
-                  showGrid={!lineChartCombined}
+                  showGrid={!lineChartCombined || groupCharts.length > 0}
                   chartGridCols={chartGridCols}
                   onChartGridColsChange={setChartGridCols}
                   loadAxisRange={loadAxisRange}
@@ -3119,6 +3231,9 @@ export default function AdminDataVisualization() {
                   {combinedLineBarChart}
                   {!lineChartCombined && (
                     <div style={chartGridStyle(chartGridCols)}>{lineCharts}</div>
+                  )}
+                  {groupCharts.length > 0 && (
+                    <div style={chartGridStyle(chartGridCols)}>{groupCharts}</div>
                   )}
                 </div>
               </>
@@ -3447,6 +3562,17 @@ export default function AdminDataVisualization() {
             }
           />
         </div>
+      )}
+
+      {tab === 'layout' && (
+        <DataVizFloorLayoutTab
+          yearFrom={effectiveYearFrom}
+          yearTo={effectiveYearTo}
+          capacityMachines={layoutCapacitySource.machines}
+          callOffBundle={layoutCapacitySource.callOffBundle}
+          scenarioId={singleScenarioMode ? scenarioIds[0] : undefined}
+          useContractualVolumes={showContract && !showProduction}
+        />
       )}
       </div>
       </DataLoadingOverlay>

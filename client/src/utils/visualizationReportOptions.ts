@@ -54,7 +54,7 @@ export const DEFAULT_VISUALIZATION_REPORT_OPTIONS: VisualizationReportOptions = 
 };
 
 export type CurrentViewContext = {
-  tab: 'lines' | 'machines' | 'analytics';
+  tab: 'lines' | 'machines' | 'analytics' | 'layout';
   lineChartCombined: boolean;
   machineChartCombined: boolean;
   chartGridCols: ChartGridCols;
@@ -176,6 +176,7 @@ export function countReportSections(opts: VisualizationReportOptions): number {
 
 export function canGenerateReport(opts: VisualizationReportOptions, ctx: CurrentViewContext): boolean {
   if (opts.mode === 'currentView') {
+    if (ctx.tab === 'layout') return false;
     if (ctx.tab === 'lines') return ctx.selectedLineCount > 0;
     if (ctx.tab === 'machines') return ctx.selectedMachineCount > 0;
     return true;

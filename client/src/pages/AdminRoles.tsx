@@ -21,7 +21,7 @@ import { useAuth } from '../context/AuthContext';
 import { useI18n } from '../context/I18nContext';
 import { useTableSort, sortRows } from '../utils/tableSort';
 
-type PermAction = 'view' | 'details' | 'change_status' | 'edit' | 'delete' | 'download' | 'create_rfq' | 'view_confidential';
+type PermAction = 'view' | 'details' | 'change_status' | 'edit' | 'delete' | 'download' | 'create_rfq' | 'copy' | 'view_confidential';
 
 const PERMISSION_RESOURCES: { key: string; labelKey: string; actions: PermAction[] }[] = [
   { key: 'calculator', labelKey: 'auth.permCalculator', actions: ['view', 'download'] },
@@ -29,7 +29,7 @@ const PERMISSION_RESOURCES: { key: string; labelKey: string; actions: PermAction
   {
     key: 'projects',
     labelKey: 'auth.permProjects',
-    actions: ['view', 'details', 'change_status', 'edit', 'delete', 'create_rfq'],
+    actions: ['view', 'details', 'change_status', 'edit', 'delete', 'create_rfq', 'copy'],
   },
   { key: 'designations', labelKey: 'auth.permDesignations', actions: ['view', 'edit', 'delete', 'download'] },
   { key: 'scenarios', labelKey: 'auth.permScenarios', actions: ['view', 'edit', 'delete', 'download', 'view_confidential'] },
@@ -52,6 +52,7 @@ const ACTION_COLUMNS: PermAction[] = [
   'delete',
   'download',
   'create_rfq',
+  'copy',
   'view_confidential',
 ];
 
@@ -85,6 +86,7 @@ export function PermissionMatrix({
     if (action === 'edit') return t('auth.permEdit');
     if (action === 'delete') return t('auth.permDelete');
     if (action === 'create_rfq') return t('auth.permCreateRfq');
+    if (action === 'copy') return t('auth.permCopy');
     if (action === 'view_confidential') return t('auth.permViewConfidential');
     return t('auth.permDownload');
   };
@@ -123,6 +125,7 @@ export function PermissionMatrix({
         </tbody>
       </table>
       <p style={{ margin: '8px 0 0', fontSize: 12, color: '#666', lineHeight: 1.45 }}>{t('auth.permCreateRfqHint')}</p>
+      <p style={{ margin: '4px 0 0', fontSize: 12, color: '#666', lineHeight: 1.45 }}>{t('auth.permCopyHint')}</p>
       <p style={{ margin: '4px 0 0', fontSize: 12, color: '#666', lineHeight: 1.45 }}>{t('auth.permConfidentialHint')}</p>
       <p style={{ margin: '4px 0 0', fontSize: 12, color: '#666', lineHeight: 1.45 }}>{t('auth.permAttachmentsDownloadHint')}</p>
       <p style={{ margin: '4px 0 0', fontSize: 12, color: '#666', lineHeight: 1.45 }}>{t('auth.permCallOffsDownloadHint')}</p>
