@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/project_statuses.php';
+
 function baseline_positive(mixed $value): ?float
 {
     if (!is_numeric($value)) {
@@ -252,7 +254,8 @@ function baseline_rfq_machine_ids(PDO $pdo): array
          JOIN machine_baseline_material_parts bmp ON bmp.designation_id = pt.designation_id
          JOIN machine_baseline_materials bm ON bm.id = bmp.material_id
          JOIN machines m ON m.id = bm.machine_id
-         WHERE p.status = 'RFQ' AND pt.designation_id IS NOT NULL
+         WHERE LOWER(p.status) <> 'active' AND pt.designation_id IS NOT NULL
+           AND COALESCE(o.is_active, 1) = 1
            AND bm.include_in_capacity = 1 AND m.is_baseline = 1
            AND o.id IN ($marks)"
     );
@@ -314,7 +317,11 @@ function baseline_bundle(PDO $pdo): array
              FROM parts pt
              JOIN projects p ON p.id = pt.project_id
              LEFT JOIN part_designations pd ON pd.id = pt.designation_id
-             WHERE p.status = \'active\' AND pt.designation_id IS NOT NULL';
+             WHERE p.status = \'active\' AND pt.designation_id IS NOT NULL
+               AND (
+                 NOT EXISTS (SELECT 1 FROM operations o WHERE o.part_id = pt.id)
+                 OR EXISTS (SELECT 1 FROM operations o WHERE o.part_id = pt.id AND COALESCE(o.is_active, 1) = 1)
+               )';
         foreach ($pdo->query($partSql) as $part) {
             baseline_append_part_ops($ops, $byDesignation, $part);
         }
@@ -329,7 +336,7 @@ function baseline_bundle(PDO $pdo): array
                  JOIN parts pt ON pt.id = o.part_id
                  JOIN projects p ON p.id = pt.project_id
                  LEFT JOIN part_designations pd ON pd.id = pt.designation_id
-                 WHERE p.status = \'RFQ\' AND pt.designation_id IS NOT NULL AND o.id IN (' . $marks . ')'
+                 WHERE LOWER(p.status) <> \'active\' AND COALESCE(o.is_active, 1) = 1 AND pt.designation_id IS NOT NULL AND o.id IN (' . $marks . ')'
             );
             $rfqStmt->execute($rfqIds);
             foreach ($rfqStmt->fetchAll() as $part) {

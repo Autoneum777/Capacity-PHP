@@ -211,8 +211,13 @@ function project_rfq_tree(PDO $pdo): array
 {
     $mode = reference_mode($pdo);
     $clients = [];
-    foreach ($pdo->query(
-        'SELECT p.id AS project_id, p.name AS project_name, p.client,
+    $defaultOperationIds = [];
+    $onlyStatuses = query_project_statuses($pdo);
+    $statusFilterSql = $onlyStatuses !== [] ? ' AND p.status IN (' . implode(',', array_fill(0, count($onlyStatuses), '?')) . ')' : '';
+    $treeStmt = $pdo->prepare(
+        'SELECT p.id AS project_id, p.name AS project_name, p.client, p.status AS project_status,
+                ps.name AS status_name, ps.sort_order AS status_sort, ps.is_system AS status_system,
+                COALESCE(ps.default_in_calculator, 0) AS status_default,
                 pt.id AS part_id, pd.designation, pd.sap_number, pd.alias, pd.free_text,
                 o.id AS operation_id, m.id AS machine_id, m.internal_number, m.sap_number AS machine_sap, m.location
          FROM projects p
@@ -220,20 +225,34 @@ function project_rfq_tree(PDO $pdo): array
          JOIN operations o ON o.part_id = pt.id
          JOIN machines m ON m.id = o.machine_id
          LEFT JOIN part_designations pd ON pd.id = pt.designation_id
-         WHERE p.status = \'RFQ\'
-         ORDER BY p.client, p.name, pt.id, o.id'
-    ) as $row) {
-        $client = trim((string) ($row['client'] ?? ''));
+         LEFT JOIN project_statuses ps ON ps.code = p.status
+         WHERE LOWER(p.status) <> \'active\' AND COALESCE(o.is_active, 1) = 1' . $statusFilterSql . '
+         ORDER BY COALESCE(ps.sort_order, 999999), p.status, p.client, p.name, pt.id, o.id'
+    );
+    $treeStmt->execute($onlyStatuses);
+    foreach ($treeStmt->fetchAll() as $row) {
+        $client = (string) $row['project_status'];
         $projectId = (int) $row['project_id'];
         $partId = (int) $row['part_id'];
         $operationId = (int) $row['operation_id'];
         if (!isset($clients[$client])) {
-            $clients[$client] = ['client' => $client, 'projects' => []];
+            $clients[$client] = [
+                'code' => $client,
+                'name' => (string) ($row['status_name'] ?? $client),
+                'is_system' => (int) ($row['status_system'] ?? 0),
+                'sort_order' => $row['status_sort'] !== null ? (int) $row['status_sort'] : 999999,
+                'default_in_calculator' => (int) $row['status_default'] === 1 ? 1 : 0,
+                'projects' => [],
+            ];
+        }
+        if ((int) $row['status_default'] === 1) {
+            $defaultOperationIds[$operationId] = $operationId;
         }
         if (!isset($clients[$client]['projects'][$projectId])) {
             $clients[$client]['projects'][$projectId] = [
                 'id' => $projectId,
                 'name' => (string) ($row['project_name'] ?? ''),
+                'client' => trim((string) ($row['client'] ?? '')),
                 'parts' => [],
             ];
         }
@@ -279,22 +298,38 @@ function project_rfq_tree(PDO $pdo): array
         ];
     }
     $out = [];
-    foreach ($clients as $client) {
+    foreach ($clients as $status) {
         $projects = [];
-        foreach ($client['projects'] as $project) {
+        foreach ($status['projects'] as $project) {
             $project['parts'] = array_values($project['parts']);
             $projects[] = $project;
         }
-        $out[] = ['client' => $client['client'], 'projects' => $projects];
+        $status['projects'] = $projects;
+        $out[] = $status;
     }
-    return ['clients' => $out];
+    // Układ „klient → projekty” (używany przez wizualizację danych).
+    $byClient = [];
+    foreach ($out as $status) {
+        foreach ($status['projects'] as $project) {
+            $clientName = (string) $project['client'];
+            $byClient[$clientName]['client'] = $clientName;
+            $byClient[$clientName]['projects'][] = ['id' => $project['id'], 'name' => $project['name'], 'parts' => $project['parts']];
+        }
+    }
+    ksort($byClient, SORT_STRING);
+    $legacyClients = [];
+    foreach ($byClient as $entry) {
+        usort($entry['projects'], static fn(array $a, array $b): int => strcmp((string) $a['name'], (string) $b['name']));
+        $legacyClients[] = $entry;
+    }
+    return ['statuses' => $out, 'default_operation_ids' => array_values($defaultOperationIds), 'clients' => $legacyClients];
 }
 
 function project_rows(PDO $pdo): array
 {
     $sql = 'SELECT id, client, name, sop, eop, status FROM projects WHERE 1=1';
     $params = [];
-    $statuses = query_statuses();
+    $statuses = query_project_statuses($pdo);
     if ($statuses !== []) {
         $sql .= ' AND status IN (' . implode(',', array_fill(0, count($statuses), '?')) . ')';
         array_push($params, ...$statuses);
@@ -911,14 +946,14 @@ function machine_active_project_operations(PDO $pdo, int $id): ?array
     $count = $pdo->prepare(
         "SELECT COUNT(*) FROM operations o
          INNER JOIN projects p ON p.id = o.project_id
-         WHERE o.machine_id = ? AND p.status = 'active'"
+         WHERE o.machine_id = ? AND p.status = 'active' AND COALESCE(o.is_active, 1) = 1"
     );
     $count->execute([$id]);
     $projects = $pdo->prepare(
         "SELECT DISTINCT p.id, p.client, p.name
          FROM operations o
          INNER JOIN projects p ON p.id = o.project_id
-         WHERE o.machine_id = ? AND p.status = 'active'
+         WHERE o.machine_id = ? AND p.status = 'active' AND COALESCE(o.is_active, 1) = 1
          ORDER BY LOWER(p.client), LOWER(p.name)"
     );
     $projects->execute([$id]);
@@ -1389,6 +1424,7 @@ function handle_reads(string $method, string $path): bool
         '/machines/types' => 'machines.view',
         '/machines' => 'machines.view',
         '/machine-groups' => 'machines.view',
+        '/project-statuses' => 'projects.view',
         '/projects/rfq-filter-tree' => 'projects.view',
         '/projects/operations-copy-sources' => 'projects.view',
         '/projects/clients' => 'projects.view',
@@ -1488,6 +1524,10 @@ function handle_reads(string $method, string $path): bool
             $machine = scenario_overlay_machines($pdo, $scenarioId, [$machine])[0];
         }
         json_response(200, $machine);
+    }
+    if ($path === '/project-statuses') {
+        require_any_permission($pdo, ['projects.view', 'calculator.view', 'scenarios.view']);
+        json_response(200, project_status_rows($pdo));
     }
     require_permission($pdo, $routes[$path]);
 

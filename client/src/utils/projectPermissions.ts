@@ -21,9 +21,10 @@ export function canDownloadProjectAttachments(hasPermission: (key: string) => bo
 
 /** Statusy dostępne przy tworzeniu: RFQ-only gdy brak pełnej edycji. */
 export function allowedCreateProjectStatuses(
-  hasPermission: (key: string) => boolean
-): Array<'active' | 'inactive' | 'RFQ'> {
-  if (hasPermission('projects.edit')) return ['active', 'inactive', 'RFQ'];
+  hasPermission: (key: string) => boolean,
+  allStatusCodes: string[] = ['active', 'inactive', 'RFQ']
+): string[] {
+  if (hasPermission('projects.edit')) return allStatusCodes;
   if (hasPermission('projects.create_rfq')) return ['RFQ'];
   return [];
 }

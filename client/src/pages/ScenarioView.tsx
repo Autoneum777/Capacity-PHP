@@ -427,7 +427,7 @@ export default function ScenarioView() {
       );
       const sharePct = shareRow != null ? Number(shareRow.share_percent) : Number(pt.volume_share_percent);
       if (Number.isFinite(sharePct)) {
-        const share = Math.max(0, Math.min(100, sharePct)) / 100;
+        const share = Math.max(0, sharePct) / 100;
         return { year, volume_value: fmt(Number(pv.volume_value) * share), volume_unit: asUnit(pv.volume_unit) };
       }
     }

@@ -812,6 +812,31 @@ function admin_handle_settings(string $method, string $path): bool
             write_no_content();
         }
     }
+    if ($method === 'GET' && $path === '/settings/project-statuses') {
+        require_permission($pdo, 'admin_database.view');
+        json_response(200, project_status_rows($pdo, true));
+    }
+    if ($method === 'POST' && $path === '/settings/project-statuses') {
+        require_permission($pdo, 'admin_database.edit');
+        json_response(201, admin_project_status_save($pdo, request_json(), null));
+    }
+    if ($method === 'POST' && preg_match('#^/settings/project-statuses/(\d+)/move$#', $path, $match) === 1) {
+        require_permission($pdo, 'admin_database.edit');
+        $body = request_json();
+        json_response(200, admin_project_status_move($pdo, (int) $match[1], ($body['direction'] ?? '') === 'up' ? 'up' : 'down'));
+    }
+    if (preg_match('#^/settings/project-statuses/(\d+)$#', $path, $match) === 1) {
+        $id = (int) $match[1];
+        if ($method === 'PUT') {
+            require_permission($pdo, 'admin_database.edit');
+            json_response(200, admin_project_status_save($pdo, request_json(), $id));
+        }
+        if ($method === 'DELETE') {
+            require_any_permission($pdo, ['admin_database.delete', 'admin_database.edit']);
+            admin_project_status_delete($pdo, $id);
+            write_no_content();
+        }
+    }
     if ($method === 'POST' && $path === '/settings/phases') {
         require_permission($pdo, 'admin_database.edit');
         json_response(201, admin_phase_save($pdo, request_json(), null));

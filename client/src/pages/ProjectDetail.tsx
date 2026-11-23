@@ -19,6 +19,7 @@ import { formatSopEop, sopEopYearsRange } from '../utils/sopEopFormat';
 import { normalizeClientName } from '../utils/clientName';
 import { isDesignationDuplicateError } from '../utils/designationDuplicate';
 import { canDownloadProjectAttachments, canEditProjectContent } from '../utils/projectPermissions';
+import { useProjectStatuses } from '../utils/projectStatuses';
 import {
   partHasPositiveVolumeInSopEopRange,
   sopEopYearsLabel,
@@ -651,11 +652,19 @@ function ProjectOperationsTab({
       });
   };
 
+  const setOperationActive = (opId: number, isActive: boolean) => {
+    api.projects
+      .setOperationActive(project.id, opId, isActive)
+      .then(() => onReload())
+      .catch((e: Error) => window.alert(e?.message || t('common.error')));
+  };
+
   const renderRow = (op: any, opts: { isChild: boolean }) => {
     const { isChild } = opts;
     const allocationYears = allocationYearsLabel(op);
+    const inactive = op.is_active === 0 || op.is_active === false;
     return (
-      <tr key={op.id} style={{ background: isChild ? '#f8fafc' : undefined }}>
+      <tr key={op.id} style={{ background: inactive ? '#f3f3f3' : isChild ? '#f8fafc' : undefined, opacity: inactive ? 0.72 : 1 }}>
         <td
           style={{
             padding: '0.75rem',
@@ -664,6 +673,11 @@ function ProjectOperationsTab({
           }}
         >
           {formatMachineLabel(op)} ({op.machine_type})
+          {inactive && (
+            <span title={t('projectDetailExtra.opInactiveHint')} style={{ marginLeft: 8, fontSize: 11, color: '#616161', fontWeight: 700 }}>
+              {t('projectDetailExtra.opInactive')}
+            </span>
+          )}
           {isChild && (
             <span style={{ marginLeft: 8, fontSize: 11, color: '#1565c0', fontWeight: 600 }}>
               {allocationYears
@@ -683,6 +697,16 @@ function ProjectOperationsTab({
             style={{ marginRight: 4, padding: '0.25rem 0.5rem', background: '#2196f3', color: 'white', border: 'none', borderRadius: 4 }}
           >
             {t('common.edit')}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!inactive && !window.confirm(t('projectDetailExtra.deactivateOpConfirm'))) return;
+              setOperationActive(op.id, inactive);
+            }}
+            style={{ marginRight: 4, padding: '0.25rem 0.5rem', background: inactive ? 'var(--cap-green)' : '#757575', color: 'white', border: 'none', borderRadius: 4 }}
+          >
+            {inactive ? t('projectDetailExtra.activateOp') : t('projectDetailExtra.deactivateOp')}
           </button>
           <button
             type="button"
@@ -739,7 +763,7 @@ function ProjectOperationsTab({
               : [];
             return (
               <Fragment key={root.id}>
-                <tr style={{ background: hasChildren ? '#f1f8e9' : undefined }}>
+                <tr style={{ background: (root.is_active === 0 || root.is_active === false) ? '#f3f3f3' : hasChildren ? '#f1f8e9' : undefined, opacity: (root.is_active === 0 || root.is_active === false) ? 0.72 : 1 }}>
                   <td style={{ padding: '0.75rem', verticalAlign: 'middle' }}>
                     {hasChildren ? (
                       <button
@@ -769,6 +793,11 @@ function ProjectOperationsTab({
                     <span style={{ fontWeight: hasChildren ? 600 : undefined }}>
                       {formatMachineLabel(root)} ({root.machine_type})
                     </span>
+                    {(root.is_active === 0 || root.is_active === false) && (
+                      <span title={t('projectDetailExtra.opInactiveHint')} style={{ marginLeft: 8, fontSize: 11, color: '#616161', fontWeight: 700 }}>
+                        {t('projectDetailExtra.opInactive')}
+                      </span>
+                    )}
                     {hasChildren && (
                       <span
                         style={{
@@ -798,6 +827,17 @@ function ProjectOperationsTab({
                       style={{ marginRight: 4, padding: '0.25rem 0.5rem', background: '#2196f3', color: 'white', border: 'none', borderRadius: 4 }}
                     >
                       {t('common.edit')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const inactive = root.is_active === 0 || root.is_active === false;
+                        if (!inactive && !window.confirm(t('projectDetailExtra.deactivateOpConfirm'))) return;
+                        setOperationActive(root.id, inactive);
+                      }}
+                      style={{ marginRight: 4, padding: '0.25rem 0.5rem', background: (root.is_active === 0 || root.is_active === false) ? 'var(--cap-green)' : '#757575', color: 'white', border: 'none', borderRadius: 4 }}
+                    >
+                      {(root.is_active === 0 || root.is_active === false) ? t('projectDetailExtra.activateOp') : t('projectDetailExtra.deactivateOp')}
                     </button>
                     <button
                       type="button"
@@ -940,11 +980,13 @@ function ProjectDescTab({
       .finally(() => setSaving(false));
   };
 
-  const applyProjectStatus = (newStatus: 'active' | 'inactive' | 'RFQ') => {
+  const projectStatuses = useProjectStatuses();
+
+  const applyProjectStatus = (newStatus: string) => {
     api.projects.update(project.id, { status: newStatus }).then(onUpdate);
   };
 
-  const onStatusSelectChange = (newStatus: 'active' | 'inactive' | 'RFQ') => {
+  const onStatusSelectChange = (newStatus: string) => {
     if (rfqActivateGuardEnabled && newStatus === 'active' && project.status !== 'active') {
       const ops = project.operations ?? [];
       const hasRfqMachine = ops.some((op: any) => machineStatusFromDb(op?.machine_status) === 'RFQ');
@@ -1051,20 +1093,22 @@ function ProjectDescTab({
       )}
       <p>
         <strong>{t('projectDetailExtra.statusLabel')}</strong>{' '}
-        <span style={{ background: project.status === 'active' ? 'var(--cap-green)' : project.status === 'RFQ' ? '#ff9800' : '#9e9e9e', color: 'white', padding: '0.25rem 0.5rem', borderRadius: 4, marginRight: 8 }}>
-          {project.status === 'active' ? t('common.active') : project.status === 'RFQ' ? t('common.rfq') : t('common.inactive')}
+        <span style={{ background: projectStatuses.color(project.status), color: 'white', padding: '0.25rem 0.5rem', borderRadius: 4, marginRight: 8 }}>
+          {projectStatuses.label(project.status)}
         </span>
         <SearchableSelect
           value={project.status}
           onChange={(e) => {
-            const newStatus = e.target.value as 'active' | 'inactive' | 'RFQ';
-            onStatusSelectChange(newStatus);
+            onStatusSelectChange(e.target.value);
           }}
           style={{ padding: '0.25rem 0.5rem', borderRadius: 4 }}
         >
-          <option value="active">{t('common.active')}</option>
-          <option value="inactive">{t('common.inactive')}</option>
-          <option value="RFQ">{t('common.rfq')}</option>
+          {projectStatuses.options.map((o) => (
+            <option key={o.value} value={o.value}>{o.label}</option>
+          ))}
+          {!projectStatuses.options.some((o) => o.value === project.status) && (
+            <option value={project.status}>{projectStatuses.label(project.status)}</option>
+          )}
         </SearchableSelect>
       </p>
       <ProjectActivateRfqMachinesModal
@@ -2058,8 +2102,8 @@ function PartVolumeRow({
 
   const getEffectiveShareForYear = (year: number): number => {
     const fromYear = shareByYear[year];
-    if (fromYear !== undefined && fromYear !== '' && !isNaN(Number(fromYear))) return Math.max(0, Math.min(100, Number(fromYear)));
-    if (sharePercent !== '' && !isNaN(Number(sharePercent))) return Math.max(0, Math.min(100, Number(sharePercent)));
+    if (fromYear !== undefined && fromYear !== '' && !isNaN(Number(fromYear))) return Math.max(0, Number(fromYear));
+    if (sharePercent !== '' && !isNaN(Number(sharePercent))) return Math.max(0, Number(sharePercent));
     return 0;
   };
 
@@ -2597,7 +2641,7 @@ function PartVolumeRow({
           )}
           <div style={{ marginBottom: 10, padding: '8px 10px', background: contractColumn ? '#fff3e0' : '#f0f7ff', borderRadius: 6 }}>
             <div style={{ fontWeight: 600, marginBottom: 6, fontSize: 13 }}>{t('projectDetailExtra.defaultForAllYears')}</div>
-            <label>{t('projectDetailExtra.sharePercentLabel')} <input type="number" min={0} max={100} step={0.1} value={sharePercent} onChange={(e) => { const v = e.target.value; setSharePercent(v); saveStateRef.current = { ...saveStateRef.current, sharePercent: v }; scheduleAutoSave(); }} onBlur={flushAutoSave} style={{ width: 80, marginLeft: 4, padding: 4 }} /></label>
+            <label>{t('projectDetailExtra.sharePercentLabel')} <input type="number" min={0} step={0.1} value={sharePercent} onChange={(e) => { const v = e.target.value; setSharePercent(v); saveStateRef.current = { ...saveStateRef.current, sharePercent: v }; scheduleAutoSave(); }} onBlur={flushAutoSave} style={{ width: 80, marginLeft: 4, padding: 4 }} /></label>
           </div>
           <div style={{ fontWeight: 600, marginBottom: 4, fontSize: 13 }}>{t('projectDetailExtra.perYearSeparate')}</div>
           <div className="volumes-table-wrap">
@@ -2620,7 +2664,6 @@ function PartVolumeRow({
                     <input
                       type="number"
                       min={0}
-                      max={100}
                       step={0.1}
                       value={shareByYear[y] ?? ''}
                       onChange={(e) => setShareForYear(y, e.target.value)}

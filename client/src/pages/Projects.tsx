@@ -18,6 +18,7 @@ import { useI18n } from '../context/I18nContext';
 import { useAuth } from '../context/AuthContext';
 import { formatSopEop, parseSopEop } from '../utils/sopEopFormat';
 import { normalizeClientName } from '../utils/clientName';
+import { useProjectStatuses } from '../utils/projectStatuses';
 import {
   allowedCreateProjectStatuses,
   canCreateProject,
@@ -42,7 +43,11 @@ export default function Projects() {
   const canChangeStatus = hasAnyPermission(['projects.change_status', 'projects.edit']);
   const canViewDetails = hasAnyPermission(['projects.details', 'projects.edit', 'projects.create_rfq']);
   const canAddProject = canCreateProject(hasPermission);
-  const createStatuses = allowedCreateProjectStatuses(hasPermission);
+  const projectStatuses = useProjectStatuses();
+  const createStatuses = allowedCreateProjectStatuses(
+    hasPermission,
+    projectStatuses.statuses.map((s) => s.code)
+  );
   const rfqOnlyCreate = canAddProject && !hasPermission('projects.edit') && hasPermission('projects.create_rfq');
   const { referenceDisplay } = useReferenceDisplay();
   const [searchParams] = useSearchParams();
@@ -81,7 +86,7 @@ export default function Projects() {
     name: '',
     sop: '',
     eop: '',
-    status: 'active' as 'active' | 'inactive' | 'RFQ',
+    status: 'active' as string,
   });
   const [sopMonth, setSopMonth] = useState('');
   const [eopMonth, setEopMonth] = useState('');
@@ -248,7 +253,7 @@ export default function Projects() {
     }
   };
 
-  const handleStatusChange = async (project: any, nextStatus: 'active' | 'inactive' | 'RFQ') => {
+  const handleStatusChange = async (project: any, nextStatus: string) => {
     if (effectiveScenarioId != null && effectiveScenarioId > 0) {
       setStatusError(t('projects.statusScenarioListError'));
       return;
@@ -356,7 +361,7 @@ export default function Projects() {
             )
             .join(', ');
         case 'status':
-          return String(p.status ?? '');
+          return projectStatuses.statuses.findIndex((s) => s.code === p.status);
         default:
           return '';
       }
@@ -372,6 +377,7 @@ export default function Projects() {
     sortCol,
     sortDir,
     referenceDisplay,
+    projectStatuses.statuses,
   ]);
 
   if (loading && list.length === 0 && !loadError) return <p>{t('common.loading')}</p>;
@@ -408,7 +414,7 @@ export default function Projects() {
         )}
         <span className="filters-label">{t('common.showOnly')}</span>
         <div style={{ minWidth: 200, maxWidth: 280 }}>
-          <StatusMultiFilter selected={statusFilter} onChange={setStatusFilter} />
+          <StatusMultiFilter selected={statusFilter} onChange={setStatusFilter} options={projectStatuses.options} />
         </div>
         <span>{t('projects.client').toLowerCase()}</span>
         <div style={{ minWidth: 180, maxWidth: 260 }}>
@@ -454,7 +460,7 @@ export default function Projects() {
               <input type="text" placeholder={t('common.filterColumn', { column: t('projects.parts') })} value={filterCzesci} onChange={(e) => setFilterCzesci(e.target.value)} style={{ width: '100%', padding: 4, fontSize: 12 }} />
             </th>
             <th style={{ padding: '4px 6px', verticalAlign: 'top' }}>
-              <StatusMultiFilter selected={filterStatuses} onChange={setFilterStatuses} />
+              <StatusMultiFilter selected={filterStatuses} onChange={setFilterStatuses} options={projectStatuses.options} />
             </th>
             <th style={{ padding: '4px 6px' }}></th>
           </tr>
@@ -508,7 +514,7 @@ export default function Projects() {
                 {canChangeStatus ? (
                 <select
                   value={p.status}
-                  onChange={(e) => handleStatusChange(p, e.target.value as 'active' | 'inactive' | 'RFQ')}
+                  onChange={(e) => handleStatusChange(p, e.target.value)}
                   disabled={
                     savingStatusId === p.id ||
                     (effectiveScenarioId != null && effectiveScenarioId > 0) ||
@@ -520,19 +526,22 @@ export default function Projects() {
                     borderRadius: 4,
                     border: 'none',
                     color: 'white',
-                    background: p.status === 'active' ? 'var(--cap-green)' : p.status === 'RFQ' ? '#ff9800' : '#9e9e9e',
+                    background: projectStatuses.color(p.status),
                     opacity: savingStatusId === p.id || (rfqProjectActivateSaving && rfqActivate?.project?.id === p.id) ? 0.7 : 1,
                     cursor: savingStatusId === p.id || (rfqProjectActivateSaving && rfqActivate?.project?.id === p.id) ? 'wait' : 'pointer',
                   }}
                   title={t('projects.changeStatusTitle')}
                 >
-                  <option value="active">{t('common.active')}</option>
-                  <option value="inactive">{t('common.inactive')}</option>
-                  <option value="RFQ">{t('common.rfq')}</option>
+                  {projectStatuses.options.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                  {!projectStatuses.options.some((o) => o.value === p.status) && (
+                    <option value={p.status}>{projectStatuses.label(p.status)}</option>
+                  )}
                 </select>
                 ) : (
-                  <span style={machineStatusReadonlyStyle(p.status)}>
-                    {p.status === 'active' ? t('common.active') : p.status === 'RFQ' ? t('common.rfq') : t('common.inactive')}
+                  <span style={{ ...machineStatusReadonlyStyle(p.status), background: projectStatuses.color(p.status) }}>
+                    {projectStatuses.label(p.status)}
                   </span>
                 )}
               </td>
@@ -629,13 +638,15 @@ export default function Projects() {
                 {t('projects.status')}{' '}
                 <SearchableSelect
                   value={form.status}
-                  onChange={(e) => setForm((f) => ({ ...f, status: e.target.value as 'active' | 'inactive' | 'RFQ' }))}
+                  onChange={(e) => setForm((f) => ({ ...f, status: e.target.value }))}
                   style={{ width: '100%', padding: 6 }}
                   disabled={createStatuses.length <= 1}
                 >
-                  {createStatuses.includes('active') && <option value="active">{t('common.active')}</option>}
-                  {createStatuses.includes('inactive') && <option value="inactive">{t('common.inactive')}</option>}
-                  {createStatuses.includes('RFQ') && <option value="RFQ">{t('common.rfq')}</option>}
+                  {projectStatuses.options
+                    .filter((o) => createStatuses.includes(o.value))
+                    .map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
                 </SearchableSelect>
                 {rfqOnlyCreate && (
                   <span style={{ display: 'block', marginTop: 4, fontSize: 12, color: '#666' }}>

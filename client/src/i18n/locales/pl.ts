@@ -228,6 +228,10 @@ export const pl: TranslationTree = {
     detailsDescManage: 'Katalog detali: Nr SAP, Alias, Free text. Dodawanie, edycja, usuwanie.',
     machineTypesDescManage:
       'Słownik typów wybierany przy tworzeniu maszyny i edycji typu. Dodawanie, edycja (z migracją nazwy na maszynach), usuwanie.',
+    projectStatusesTitle: 'Statusy projektów',
+    projectStatuses: 'Statusy projektów',
+    projectStatusesDescManage:
+      'Własne statusy projektów, ich kolejność oraz domyślne włączanie w kalkulatorze („Projekty inne niż aktywne”).',
     visualDescManage: 'Kolorowanie w kalkulatorze, progi, kolory, ramki alternatywnego CT i znacznik RFQ.',
     behaviorTitle: 'Zachowanie aplikacji',
     behaviorDescManage: 'Autozapis wolumenów detali przy edycji w zakładce Wolumeny projektu.',
@@ -262,8 +266,13 @@ export const pl: TranslationTree = {
     wdModalShiftMin: 'Czas zmiany (min):',
     wdModalStartupShutdown: 'Czas uruchomienie/zakończenie [s]:',
     wdModalWorkingDaysYear: 'Dni robocze (rok):',
+    wdWorkingDaysHint:
+      'Liczą dostępność maszyny: (dni robocze / 52) × czas zmiany [min] × 60 × liczba zmian × OEE − czas uruchomienia/zakończenia [s]. Dzielnik to zawsze 52, nie „pracujące tygodnie”. Gdy te dwie wartości się nie zgadzają, do dostępności brane są dni robocze.',
     wdModalWorkingWeeks: 'Pracujące tygodnie w roku:',
-    wdModalWorkingWeeksTitle: 'Np. 48 – używane do przeliczania wolumenu rocznego na szt/tydzień',
+    wdWorkingWeeksHint:
+      'Nie wchodzą do czasu dostępnego. Służą tylko do zamiany wolumenu na ilość tygodniową: roczny ÷ tygodnie, miesięczny × 12 ÷ tygodnie.',
+    wdModalWorkingWeeksTitle:
+      'Nie liczą dostępności. Wolumen roczny ÷ tygodnie, miesięczny × 12 ÷ tygodnie.',
     wdModalShiftsPerDay: 'Liczba zmian na dobę:',
   },
   visual: {
@@ -291,7 +300,7 @@ export const pl: TranslationTree = {
     internalOnly: 'Tylko numer wewnętrzny',
     bothSapInternal: 'Oba (SAP | nr wewn.)',
     altBorders: 'Pokaż ramki alternatywnego CT',
-    rfqBadge: 'Pokaż znacznik RFQ na kafelkach',
+    rfqBadge: 'Pokaż znaczniki statusów na kafelkach',
     sopMarker: 'Pokaż znacznik SOP na kafelkach',
     eopMarker: 'Pokaż znacznik EOP na kafelkach',
     periodColors: 'Kolorystyka rozbicia miesięcy / tygodni',
@@ -651,16 +660,16 @@ export const pl: TranslationTree = {
     machinesPlaceholder: 'np. 1134/1 lub fragment SAP',
     machineGroups: 'Grupy:',
     rfqFilter: {
-      label: 'Detale RFQ',
-      filterAria: 'Filtr detali RFQ',
-      projectsTitle: 'Projekty RFQ',
+      label: 'Projekty inne niż aktywne',
+      filterAria: 'Filtr projektów innych niż aktywne',
+      projectsTitle: 'Projekty inne niż aktywne',
       choose: 'Wybierz…',
       summaryNone: 'Żaden',
       summaryAll: 'Wszystkie',
       summaryCount: '{{count}} op.',
       loadError: 'Błąd ładowania',
       loading: 'Ładowanie…',
-      noProjects: 'Brak projektów RFQ.',
+      noProjects: 'Brak projektów innych niż aktywne.',
     },
     advancedFilters: 'Filtry zaawansowane (wymiary maszyn)',
     advancedFiltersApplied: 'Zastosowany filtr:',

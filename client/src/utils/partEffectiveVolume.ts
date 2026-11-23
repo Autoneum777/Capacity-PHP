@@ -43,7 +43,7 @@ export function getPartEffectiveVolumeForYear(
       part.volume_share_by_year?.find((r) => Number(r.year) === year)?.share_percent ?? null;
     if (sharePct == null) sharePct = part.volume_share_percent ?? null;
     if (sharePct == null) return null;
-    return Number(pv.volume_value) * (Math.max(0, Math.min(100, Number(sharePct))) / 100);
+    return Number(pv.volume_value) * (Math.max(0, Number(sharePct)) / 100);
   }
 
   return null;

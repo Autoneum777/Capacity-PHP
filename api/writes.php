@@ -369,15 +369,9 @@ function write_machine(PDO $pdo, ?int $id): void
     json_response(200, machine_detail($pdo, $id));
 }
 
-function write_project_status(mixed $raw): string
+function write_project_status(PDO $pdo, mixed $raw): string
 {
-    if ($raw === 'RFQ') {
-        return 'RFQ';
-    }
-    if ($raw === 'inactive') {
-        return 'inactive';
-    }
-    return 'active';
+    return project_status_normalize($pdo, $raw, 'active');
 }
 
 function write_project(PDO $pdo, ?int $id): void
@@ -395,7 +389,7 @@ function write_project(PDO $pdo, ?int $id): void
     $statusOnly = $id !== null && array_keys($body) === ['status'];
     if ($id === null) {
         $auth = require_any_permission($pdo, ['projects.edit', 'projects.create_rfq']);
-        if (!in_array('projects.edit', $auth['permissions'], true) && write_project_status($body['status'] ?? '') !== 'RFQ') {
+        if (!in_array('projects.edit', $auth['permissions'], true) && write_project_status($pdo, $body['status'] ?? '') !== 'RFQ') {
             json_response(403, ['error' => 'Brak uprawnień']);
         }
     } elseif ($statusOnly) {
@@ -410,7 +404,9 @@ function write_project(PDO $pdo, ?int $id): void
     $client = array_key_exists('client', $body) ? strtoupper(trim((string) $body['client'])) : strtoupper(trim((string) ($existing['client'] ?? '')));
     $name = array_key_exists('name', $body) ? trim((string) $body['name']) : (string) ($existing['name'] ?? '');
     $sop = array_key_exists('sop', $body) ? format_sop_eop($body['sop']) : format_sop_eop($existing['sop'] ?? '');
-    $status = array_key_exists('status', $body) ? write_project_status($body['status']) : ($id === null ? 'active' : write_project_status($existing['status'] ?? 'active'));
+    $status = array_key_exists('status', $body)
+        ? write_project_status($pdo, $body['status'])
+        : ($id === null ? 'active' : (string) ($existing['status'] ?? 'active'));
     $extension = trim((string) ($body['eop_extension'] ?? ''));
     $eopOriginal = $existing['eop_original'] ?? null;
     if ($extension !== '') {
@@ -556,7 +552,7 @@ function write_share_years(PDO $pdo, string $table, int $partId, mixed $rows): v
         if (!is_array($row) || !is_numeric($row['year'] ?? null) || !is_numeric($row['share_percent'] ?? null)) {
             continue;
         }
-        $insert->execute([$partId, (int) $row['year'], max(0, min(100, (float) $row['share_percent']))]);
+        $insert->execute([$partId, (int) $row['year'], max(0, (float) $row['share_percent'])]);
     }
 }
 
@@ -1327,9 +1323,31 @@ function write_operation_fields(PDO $pdo, int $projectId, array $body, ?array $e
             ? (trim((string) ($body['alt_comment'] ?? '')) !== '' ? trim((string) $body['alt_comment']) : null)
             : ($existing['alt_comment'] ?? null),
         'use_alternative_in_calculator' => $useAlt,
+        'is_active' => array_key_exists('is_active', $body)
+            ? (($body['is_active'] === false || $body['is_active'] === 0 || $body['is_active'] === '0') ? 0 : 1)
+            : (int) ($existing['is_active'] ?? 1),
         'set_part_ids' => $isSet === 1 ? $setIds : [],
         'volume_explicit' => array_key_exists('volume_value', $body) || array_key_exists('volume_unit', $body),
     ];
+}
+
+function write_operation_active(PDO $pdo, int $projectId, int $operationId): void
+{
+    $auth = write_project_actor($pdo, $projectId);
+    $body = request_json();
+    $active = ($body['is_active'] === false || $body['is_active'] === 0 || $body['is_active'] === '0') ? 0 : 1;
+    $stmt = $pdo->prepare('SELECT id, part_id, machine_id FROM operations WHERE id = ? AND project_id = ?');
+    $stmt->execute([$operationId, $projectId]);
+    $row = $stmt->fetch();
+    if (!$row) {
+        json_response(404, ['error' => 'Not found']);
+    }
+    $pdo->prepare('UPDATE operations SET is_active = ? WHERE id = ?')->execute([$active, $operationId]);
+    $note = $active === 1
+        ? 'Automatyczna zmiana: aktywowano operację #' . $operationId . '.'
+        : 'Automatyczna zmiana: dezaktywowano operację #' . $operationId . ' (nie liczy się do obciążenia).';
+    write_note($pdo, $projectId, $note, user_login_label($auth['user']), (int) $row['part_id'], (int) $row['machine_id'], $operationId);
+    json_response(200, write_operation_row($pdo, $operationId));
 }
 
 function write_save_operation(PDO $pdo, int $projectId, ?int $operationId): void
@@ -1912,6 +1930,10 @@ function handle_writes(string $method, string $path): bool
     } elseif ($method === 'POST' && preg_match('#^/projects/(\d+)/operations$#', $path, $match) === 1) {
         $route = 'operation-create';
         $projectId = (int) $match[1];
+    } elseif ($method === 'PUT' && preg_match('#^/projects/(\d+)/operations/(\d+)/active$#', $path, $match) === 1) {
+        $route = 'operation-active';
+        $projectId = (int) $match[1];
+        $operationId = (int) $match[2];
     } elseif ($method === 'PUT' && preg_match('#^/projects/(\d+)/operations/(\d+)$#', $path, $match) === 1) {
         $route = 'operation-update';
         $projectId = (int) $match[1];
@@ -2003,6 +2025,9 @@ function handle_writes(string $method, string $path): bool
     }
     if ($route === 'operation-create') {
         write_save_operation($pdo, $projectId, null);
+    }
+    if ($route === 'operation-active') {
+        write_operation_active($pdo, $projectId, $operationId);
     }
     if ($route === 'operation-update') {
         write_save_operation($pdo, $projectId, $operationId);

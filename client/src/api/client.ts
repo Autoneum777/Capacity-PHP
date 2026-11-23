@@ -5,6 +5,23 @@ import type { Locale } from '../i18n/types';
 const ENV_API = (import.meta.env.VITE_API_BASE ?? '').toString().trim().replace(/\/+$/, '');
 const BASE = ENV_API || '/api';
 
+export type ProjectStatusRow = {
+  id: number;
+  code: string;
+  name: string;
+  sort_order: number;
+  is_system: number;
+  default_in_calculator: number;
+  badge_label: string;
+  badge_color: string;
+  badge_position: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | string;
+  /** Kolor segmentu statusu na wykresie słupkowym (obciążenie produkcyjne). */
+  chart_color_prod: string;
+  /** Kolor segmentu statusu na wykresie słupkowym (obciążenie kontraktowe). */
+  chart_color_contract: string;
+  project_count?: number;
+};
+
 export type FloorLayoutRegion = {
   id: string;
   lineNumber: string;
@@ -1031,6 +1048,16 @@ export const api = {
           body: JSON.stringify({ operation_ids }),
         }),
     },
+    projectStatuses: {
+      list: () => request<ProjectStatusRow[]>('/settings/project-statuses'),
+      create: (body: { name: string; default_in_calculator?: boolean; badge_label?: string; badge_color?: string; badge_position?: string; chart_color_prod?: string; chart_color_contract?: string }) =>
+        request<ProjectStatusRow>('/settings/project-statuses', { method: 'POST', body: JSON.stringify(body) }),
+      update: (id: number, body: { name?: string; default_in_calculator?: boolean; badge_label?: string; badge_color?: string; badge_position?: string; chart_color_prod?: string; chart_color_contract?: string }) =>
+        request<ProjectStatusRow>(`/settings/project-statuses/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+      delete: (id: number) => request<void>(`/settings/project-statuses/${id}`, { method: 'DELETE' }),
+      move: (id: number, direction: 'up' | 'down') =>
+        request<ProjectStatusRow[]>(`/settings/project-statuses/${id}/move`, { method: 'POST', body: JSON.stringify({ direction }) }),
+    },
     machineTypes: {
       list: () => request<{ id: number; name: string; default_machine_usage: number }[]>('/settings/machine-types'),
       create: (body: { name: string; default_machine_usage?: number }) =>
@@ -1150,13 +1177,32 @@ export const api = {
       return request<any[]>(`/projects${q}`);
     },
     clients: () => request<string[]>('/projects/clients'),
-    rfqFilterTree: () =>
+    statuses: () => request<ProjectStatusRow[]>('/project-statuses'),
+    /** Projekty inne niż aktywne, pogrupowane statusem (kolejność z administracji). */
+    rfqFilterTree: (params?: { statuses?: string }) =>
       request<{
         clients: {
           client: string;
           projects: {
             id: number;
             name: string;
+            parts: {
+              id: number;
+              label: string;
+              operations: { id: number; label: string; machine_id: number; location: string | null }[];
+            }[];
+          }[];
+        }[];
+        statuses: {
+          code: string;
+          name: string;
+          is_system: number;
+          sort_order: number;
+          default_in_calculator: number;
+          projects: {
+            id: number;
+            name: string;
+            client: string;
             parts: {
               id: number;
               label: string;
@@ -1169,7 +1215,8 @@ export const api = {
             }[];
           }[];
         }[];
-      }>('/projects/rfq-filter-tree'),
+        default_operation_ids: number[];
+      }>(`/projects/rfq-filter-tree${toQuery(params || {})}`),
     get: (id: number) => request<any>(`/projects/${id}`),
     getVolumes: (id: number) => request<{ year: number; volume_value: number; volume_unit: string }[]>(`/projects/${id}/volumes`),
     setVolumes: (id: number, volumes: { year: number; volume_value: number; volume_unit: string; include_in_calculator_after_eop?: number | boolean }[]) => request<any[]>(`/projects/${id}/volumes`, { method: 'PUT', body: JSON.stringify({ volumes }) }),
@@ -1219,6 +1266,8 @@ export const api = {
     phases: (projectId: number) => request<any[]>(`/projects/${projectId}/phases`),
     addOperation: (projectId: number, body: any) => request<any>(`/projects/${projectId}/operations`, { method: 'POST', body: JSON.stringify(body) }),
     updateOperation: (projectId: number, opId: number, body: any) => request<any>(`/projects/${projectId}/operations/${opId}`, { method: 'PUT', body: JSON.stringify(body) }),
+    setOperationActive: (projectId: number, opId: number, isActive: boolean) =>
+      request<any>(`/projects/${projectId}/operations/${opId}/active`, { method: 'PUT', body: JSON.stringify({ is_active: isActive }) }),
     deleteOperation: async (projectId: number, opId: number, heirOperationId?: number) => {
       const q = heirOperationId != null ? `?heirOperationId=${heirOperationId}` : '';
       let res: Response;

@@ -14,6 +14,7 @@ import MachineGroupsMultiFilter from '../components/MachineGroupsMultiFilter';
 import DataLoadingOverlay, { DataLoadingBadge } from '../components/DataLoadingOverlay';
 import { joinCsvFilter, formatMultiFilterSummary } from '../utils/filterParams';
 import { machineStatusFromDb } from '../utils/machineStatusStyle';
+import { useProjectStatuses } from '../utils/projectStatuses';
 import * as XLSX from 'xlsx';
 import { excelExportCell } from '../utils/excelExportCell';
 import { machineMatchesCalculatorFilter } from '../utils/machineSearchFilter';
@@ -433,7 +434,55 @@ type DetailBreakdownItem = {
   contribution_percent: number;
   volume_quantity?: number;
   has_rfq?: boolean;
+  badge_label?: string;
 };
+
+type StatusTileBadge = { label: string; color?: string; position?: string };
+
+function statusTileBadges(cell: { has_rfq?: boolean; status_badges?: StatusTileBadge[] } | null | undefined): StatusTileBadge[] {
+  const fromApi = Array.isArray(cell?.status_badges) ? cell.status_badges.filter((badge) => String(badge?.label ?? '').trim() !== '') : [];
+  if (fromApi.length > 0) return fromApi;
+  if (cell?.has_rfq) return [{ label: 'RFQ', color: '#A4C400', position: 'top-right' }];
+  return [];
+}
+
+function StatusTileBadges({ badges }: { badges: StatusTileBadge[] }) {
+  const used: Record<string, number> = {};
+  return (
+    <>
+      {badges.map((badge, index) => {
+        const position = badge.position === 'top-left' || badge.position === 'bottom-left' || badge.position === 'bottom-right' ? badge.position : 'top-right';
+        const slot = used[position] ?? 0;
+        used[position] = slot + 1;
+        const offset = 2 + slot * 16;
+        const hex = String(badge.color ?? '');
+        const background = /^#[0-9A-Fa-f]{6}$/.test(hex) ? `${hex}CC` : '#A4C400CC';
+        return (
+          <span
+            key={`${badge.label}-${index}`}
+            style={{
+              position: 'absolute',
+              top: position.startsWith('top') ? 2 : undefined,
+              bottom: position.startsWith('bottom') ? 2 : undefined,
+              left: position.endsWith('left') ? offset : undefined,
+              right: position.endsWith('right') ? offset : undefined,
+              padding: '1px 4px',
+              borderRadius: 10,
+              fontSize: 10,
+              lineHeight: 1.1,
+              fontWeight: 700,
+              background,
+              color: '#fff',
+              pointerEvents: 'none',
+            }}
+          >
+            {String(badge.label).slice(0, 3)}
+          </span>
+        );
+      })}
+    </>
+  );
+}
 
 type MaterialBreakdownDetail = {
   project_label: string;
@@ -578,12 +627,12 @@ function formatDetailBreakdownSection(
   const lines = activeDetails
     .map((d) => {
       const projectPrefix = d.project_label ? `${d.project_label} · ` : '';
-      const rfqSuffix = d.has_rfq ? ` (${t('common.rfq')})` : '';
+      const mark = d.badge_label ? ` (${d.badge_label})` : d.has_rfq ? ` (${t('common.rfq')})` : '';
       const volSuffix =
         d.volume_quantity != null && Number.isFinite(d.volume_quantity)
           ? ` (${formatVolumeQuantity(d.volume_quantity, locale)} ${volumeUnit})`
           : '';
-      return `${projectPrefix}${d.detail_label}${rfqSuffix}: ${formatPctTooltip(d.contribution_percent)}%${volSuffix}`;
+      return `${projectPrefix}${d.detail_label}${mark}: ${formatPctTooltip(d.contribution_percent)}%${volSuffix}`;
     })
     .join('\n');
   return `${header}\n${lines}`;
@@ -773,6 +822,8 @@ function CalculatorLegend({
   callOffMode?: boolean;
   scenarioActive?: boolean;
 }) {
+  const projectStatuses = useProjectStatuses();
+  const tileBadges = projectStatuses.statuses.filter((status) => status.code !== 'active' && String(status.badge_label ?? '').trim() !== '');
   const sw = (bg: string, border: string, label: string) => (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
       <div
@@ -896,23 +947,34 @@ function CalculatorLegend({
 
         <div>
           <h3 style={{ margin: '0 0 0.5rem', fontSize: 14, fontWeight: 600, color: '#37474f' }}>{t('calculator.legend.otherTitle')}</h3>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-            <span
-              style={{
-                padding: '1px 6px',
-                borderRadius: 10,
-                fontSize: 10,
-                fontWeight: 700,
-                background: '#A4C400CC',
-                color: '#fff',
-              }}
-            >
-              RFQ
-            </span>
-            <span style={{ fontSize: 13, color: '#333' }}>
-              {visual.show_rfq_badge ? t('calculator.legend.rfqOn') : t('calculator.legend.rfqOff')}
-            </span>
-          </div>
+          {!visual.show_rfq_badge ? (
+            <p style={{ fontSize: 13, color: '#666', margin: '0 0 10px' }}>{t('calculator.legend.rfqOff')}</p>
+          ) : (
+            <>
+              <p style={{ fontSize: 13, color: '#333', margin: '0 0 8px', lineHeight: 1.4 }}>{t('calculator.legend.rfqOn')}</p>
+              {tileBadges.length === 0 ? (
+                <p style={{ fontSize: 13, color: '#666', margin: '0 0 10px' }}>{t('calculator.legend.badgeNone')}</p>
+              ) : (
+                tileBadges.map((status) => (
+                  <div key={status.code} style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                    <span
+                      style={{
+                        padding: '1px 6px',
+                        borderRadius: 10,
+                        fontSize: 10,
+                        fontWeight: 700,
+                        background: /^#[0-9A-Fa-f]{6}$/.test(status.badge_color) ? `${status.badge_color}CC` : '#A4C400CC',
+                        color: '#fff',
+                      }}
+                    >
+                      {status.badge_label.slice(0, 3)}
+                    </span>
+                    <span style={{ fontSize: 13, color: '#333' }}>{projectStatuses.label(status.code)}</span>
+                  </div>
+                ))
+              )}
+            </>
+          )}
           {(visual.show_sop_marker || visual.show_eop_marker) && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 10, fontSize: 13 }}>
               {visual.show_sop_marker && (
@@ -1115,10 +1177,22 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
   const [calcSortYear, setCalcSortYear] = useState<number | null>(null);
   const [machineStatusFilter, setMachineStatusFilter] = useState<CalculatorMachineStatusFilter[]>(['active']);
   const [groupFilter, setGroupFilter] = useState<number[]>([]);
-  /** Filtr detali RFQ — checkbox aktywny. */
+  /** Filtr „projekty inne niż aktywne” — checkbox aktywny. */
   const [rfqFilterEnabled, setRfqFilterEnabled] = useState(false);
-  /** Lista zaznaczonych ID operacji RFQ do wliczenia w capacity. */
+  /** Lista zaznaczonych ID operacji z projektów innych niż aktywne do wliczenia w capacity. */
   const [rfqSelectedOpIds, setRfqSelectedOpIds] = useState<number[]>([]);
+  /** Operacje ze statusów włączonych domyślnie (Administracja → Statusy projektów). */
+  const rfqDefaultOpIdsRef = useRef<number[]>([]);
+  const rfqDefaultsAppliedRef = useRef(false);
+  const handleRfqDefaultsLoaded = useCallback((defaultOpIds: number[]) => {
+    rfqDefaultOpIdsRef.current = defaultOpIds;
+    if (rfqDefaultsAppliedRef.current) return;
+    rfqDefaultsAppliedRef.current = true;
+    if (defaultOpIds.length > 0) {
+      setRfqSelectedOpIds(defaultOpIds);
+      setRfqFilterEnabled(true);
+    }
+  }, []);
   const [machineGroups, setMachineGroups] = useState<{ id: number; name: string }[]>([]);
   const [yearFrom, setYearFrom] = useState(() => calendarYear() - 1);
   const [yearTo, setYearTo] = useState(() => calendarYear() + 10);
@@ -1407,8 +1481,8 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
       if (statuses) params.machineStatuses = statuses;
       if (settingsProfile === 'ocu') params.settingsProfile = 'ocu';
       if (groupFilter.length > 0) params.groupIds = groupFilter.join(',');
-      // RFQ operations included in capacity. W scenariuszu filtr jest ukryty.
-      if (!scenarioActive && rfqFilterEnabled && rfqSelectedOpIds.length > 0) {
+      // Operacje z projektów innych niż aktywne włączone w capacity. W scenariuszu i w Call offs filtr jest ukryty.
+      if (!scenarioActive && !callOffMode && rfqFilterEnabled && rfqSelectedOpIds.length > 0) {
         params.includeRfqOperationIds = rfqSelectedOpIds.join(',');
       }
       // Wymiary filtrujemy po stronie klienta (natychmiastowo) — nie wysyłamy ich do API,
@@ -1424,6 +1498,7 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
       groupFilter,
       scenarioId,
       scenarioActive,
+      callOffMode,
       useContractualVolumes,
       settingsProfile,
       rfqFilterEnabled,
@@ -2121,8 +2196,9 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
     setAdvancedFiltersOpen(false);
     setMachineStatusFilter(['active']);
     setGroupFilter([]);
-    setRfqFilterEnabled(false);
-    setRfqSelectedOpIds([]);
+    // Po wyczyszczeniu filtrów wracają statusy włączone domyślnie w administracji.
+    setRfqFilterEnabled(rfqDefaultOpIdsRef.current.length > 0);
+    setRfqSelectedOpIds(rfqDefaultOpIdsRef.current);
     setMachinesPage(1);
   };
   const toggleReportMachine = (machineId: number) => {
@@ -3100,6 +3176,7 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
             onEnabledChange={setRfqFilterEnabled}
             selectedOpIds={rfqSelectedOpIds}
             onSelectedOpIdsChange={setRfqSelectedOpIds}
+            onDefaultsLoaded={handleRfqDefaultsLoaded}
           />
         )}
         <div className="filter-actions">
@@ -3591,24 +3668,8 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
                         }
                       >
                         {renderCapacityCellContent(dualBarsMode, periodCellPending, pct, coPct, monthMarkers, visualSettings, t)}
-                        {visualSettings.show_rfq_badge && isYearCell && cell?.has_rfq && (
-                          <span
-                            style={{
-                              position: 'absolute',
-                              top: 2,
-                              right: 2,
-                              padding: '1px 4px',
-                              borderRadius: 10,
-                              fontSize: 10,
-                              lineHeight: 1.1,
-                              fontWeight: 700,
-                              background: '#A4C400CC',
-                              color: '#fff',
-                              pointerEvents: 'none',
-                            }}
-                          >
-                            RFQ
-                          </span>
+                        {visualSettings.show_rfq_badge && isYearCell && (
+                          <StatusTileBadges badges={statusTileBadges(cell)} />
                         )}
                       </CalcCellHoverTip>
                     </td>

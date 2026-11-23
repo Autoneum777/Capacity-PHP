@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { lineKey } from '../utils/capacityTrends';
+import { useProjectStatuses } from '../utils/projectStatuses';
 
 export type RfqFilterOperation = {
   id: number;
@@ -8,9 +9,17 @@ export type RfqFilterOperation = {
   location: string | null;
 };
 export type RfqFilterPart = { id: number; label: string; operations: RfqFilterOperation[] };
-export type RfqFilterProject = { id: number; name: string; parts: RfqFilterPart[] };
+export type RfqFilterProject = { id: number; name: string; client?: string; parts: RfqFilterPart[] };
 export type RfqFilterClient = { client: string; projects: RfqFilterProject[] };
-export type RfqFilterTree = { clients: RfqFilterClient[] };
+export type RfqFilterStatusGroup = {
+  code: string;
+  name: string;
+  is_system?: number;
+  projects: RfqFilterProject[];
+};
+export type RfqFilterTree = { clients: RfqFilterClient[]; statuses?: RfqFilterStatusGroup[] };
+
+type FilterGroup = { key: string; label: string; projects: RfqFilterProject[] };
 
 function collectOpIdsFromPart(part: RfqFilterPart): number[] {
   return part.operations.map((o) => o.id);
@@ -18,10 +27,6 @@ function collectOpIdsFromPart(part: RfqFilterPart): number[] {
 
 function collectOpIdsFromProject(project: RfqFilterProject): number[] {
   return project.parts.flatMap(collectOpIdsFromPart);
-}
-
-function collectOpIdsFromClient(client: RfqFilterClient): number[] {
-  return client.projects.flatMap(collectOpIdsFromProject);
 }
 
 function selectionState(ids: number[], selected: Set<number>): 'all' | 'some' | 'none' {
@@ -174,7 +179,22 @@ export default function RfqTreeMultiFilter({
   const [expandedProjects, setExpandedProjects] = useState<Set<number>>(() => new Set());
   const [expandedParts, setExpandedParts] = useState<Set<number>>(() => new Set());
   const wrapRef = useRef<HTMLDivElement>(null);
+  const projectStatuses = useProjectStatuses();
   const selectedSet = useMemo(() => new Set(selected), [selected]);
+  const groups = useMemo((): FilterGroup[] => {
+    if (tree?.statuses?.length) {
+      return tree.statuses.map((status) => ({
+        key: status.code,
+        label: status.is_system ? projectStatuses.label(status.code) : status.name,
+        projects: status.projects,
+      }));
+    }
+    return (tree?.clients ?? []).map((client) => ({
+      key: client.client,
+      label: client.client,
+      projects: client.projects,
+    }));
+  }, [tree, projectStatuses]);
 
   useEffect(() => {
     if (!open) return;
@@ -198,49 +218,41 @@ export default function RfqTreeMultiFilter({
   }, [selected, tree, noneLabel]);
 
   const q = query.trim().toLowerCase();
-  const visibleClients = useMemo(() => {
-    const clients = tree?.clients ?? [];
-    if (!q) return clients;
-    return clients
-      .map((c) => {
-        const projects = c.projects
+  const visibleGroups = useMemo(() => {
+    if (!q) return groups;
+    return groups
+      .map((group) => {
+        const groupHit = group.label.toLowerCase().includes(q);
+        const projects = group.projects
           .map((p) => {
+            const projectHit = p.name.toLowerCase().includes(q) || (p.client ?? '').toLowerCase().includes(q) || groupHit;
             const parts = p.parts
               .map((part) => {
                 const operations = part.operations.filter(
                   (op) =>
                     op.label.toLowerCase().includes(q) ||
                     part.label.toLowerCase().includes(q) ||
-                    p.name.toLowerCase().includes(q) ||
-                    c.client.toLowerCase().includes(q)
+                    projectHit
                 );
-                if (
-                  operations.length ||
-                  part.label.toLowerCase().includes(q) ||
-                  p.name.toLowerCase().includes(q) ||
-                  c.client.toLowerCase().includes(q)
-                ) {
-                  return {
-                    ...part,
-                    operations: operations.length ? operations : part.operations,
-                  };
+                if (operations.length || part.label.toLowerCase().includes(q) || projectHit) {
+                  return { ...part, operations: operations.length ? operations : part.operations };
                 }
                 return null;
               })
               .filter((x): x is RfqFilterPart => x != null);
-            if (parts.length || p.name.toLowerCase().includes(q) || c.client.toLowerCase().includes(q)) {
+            if (parts.length || projectHit) {
               return { ...p, parts: parts.length ? parts : p.parts };
             }
             return null;
           })
           .filter((x): x is RfqFilterProject => x != null);
-        if (projects.length || c.client.toLowerCase().includes(q)) {
-          return { ...c, projects: projects.length ? projects : c.projects };
+        if (projects.length || groupHit) {
+          return { ...group, projects: projects.length ? projects : group.projects };
         }
         return null;
       })
-      .filter((x): x is RfqFilterClient => x != null);
-  }, [tree, q]);
+      .filter((x): x is FilterGroup => x != null);
+  }, [groups, q]);
 
   const toggleExpand = <T,>(set: Set<T>, key: T, setter: (n: Set<T>) => void) => {
     const next = new Set(set);
@@ -343,19 +355,19 @@ export default function RfqTreeMultiFilter({
           )}
           {!tree ? (
             <p style={{ margin: 0, fontSize: 13, color: '#666' }}>{loadingLabel}</p>
-          ) : visibleClients.length === 0 ? (
+          ) : visibleGroups.length === 0 ? (
             <p style={{ margin: 0, fontSize: 13, color: '#666' }}>{emptyLabel}</p>
           ) : (
-            visibleClients.map((c) => {
-              const clientIds = collectOpIdsFromClient(c);
-              const clientOpen = expandedClients.has(c.client) || Boolean(q);
+            visibleGroups.map((c) => {
+              const clientIds = c.projects.flatMap(collectOpIdsFromProject);
+              const clientOpen = expandedClients.has(c.key) || Boolean(q);
               return (
-                <div key={c.client} style={{ marginBottom: 6 }}>
+                <div key={c.key} style={{ marginBottom: 6 }}>
                   <div style={{ display: 'flex', alignItems: 'flex-start', gap: 4 }}>
                     <button
                       type="button"
                       aria-expanded={clientOpen}
-                      onClick={() => toggleExpand(expandedClients, c.client, setExpandedClients)}
+                      onClick={() => toggleExpand(expandedClients, c.key, setExpandedClients)}
                       style={{
                         border: 'none',
                         background: 'transparent',
@@ -367,7 +379,7 @@ export default function RfqTreeMultiFilter({
                     >
                       {clientOpen ? '▼' : '▶'}
                     </button>
-                    <div style={{ flex: 1 }}>{renderCheckbox(clientIds, c.client)}</div>
+                    <div style={{ flex: 1 }}>{renderCheckbox(clientIds, c.label)}</div>
                   </div>
                   {clientOpen &&
                     c.projects.map((p) => {
@@ -390,7 +402,7 @@ export default function RfqTreeMultiFilter({
                             >
                               {projectOpen ? '▼' : '▶'}
                             </button>
-                            <div style={{ flex: 1 }}>{renderCheckbox(projectIds, p.name)}</div>
+                            <div style={{ flex: 1 }}>{renderCheckbox(projectIds, p.client ? `${p.client} · ${p.name}` : p.name)}</div>
                           </div>
                           {projectOpen &&
                             p.parts.map((part) => {

@@ -24,6 +24,7 @@ const Settings = lazy(() => import('./pages/Settings'));
 const SettingsPhases = lazy(() => import('./pages/SettingsPhases'));
 const SettingsDesignations = lazy(() => import('./pages/SettingsDesignations'));
 const SettingsMachineTypes = lazy(() => import('./pages/SettingsMachineTypes'));
+const SettingsProjectStatuses = lazy(() => import('./pages/SettingsProjectStatuses'));
 const SettingsVisual = lazy(() => import('./pages/SettingsVisual'));
 const ChangeHistory = lazy(() => import('./pages/ChangeHistory'));
 const Administration = lazy(() => import('./pages/Administration'));
@@ -234,6 +235,14 @@ function AppShell() {
                       element={
                         <ProtectedRoute permission="admin_database.view">
                           <SettingsMachineTypes />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route
+                      path="/administracja/ustawienia-bazy/statusy-projektow"
+                      element={
+                        <ProtectedRoute permission="admin_database.view">
+                          <SettingsProjectStatuses />
                         </ProtectedRoute>
                       }
                     />

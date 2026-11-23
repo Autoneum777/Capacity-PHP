@@ -9,7 +9,8 @@ export function useStatusLabels() {
       label: (status: ProjectStatusFilterValue) => {
         if (status === 'active') return t('common.active');
         if (status === 'inactive') return t('common.inactive');
-        return t('common.rfq');
+        if (status === 'RFQ') return t('common.rfq');
+        return status;
       },
       allStatuses: t('common.allStatuses'),
       clearFilter: t('common.clearStatusFilter'),

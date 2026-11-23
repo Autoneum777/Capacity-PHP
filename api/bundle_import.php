@@ -25,6 +25,7 @@ const BUNDLE_IMPORT_ORDER = [
     'process_phases',
     'machines',
     'part_designations',
+    'project_statuses',
     'nests',
     'nest_machines',
     'machine_alternatives',
@@ -403,6 +404,7 @@ function bundle_import_workbook(PDO $pdo, array $sheets, array $only, int $scena
                 }
             }
         }
+        project_status_ensure_defaults($pdo);
         $pdo->commit();
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {

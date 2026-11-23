@@ -57,6 +57,10 @@ export default function Settings() {
           <strong style={{ fontSize: '1.1rem' }}>{t('settings.machineTypesTitle')}</strong>
           <p style={{ margin: '0.5rem 0 0', color: '#666', fontSize: 14 }}>{t('settings.machineTypesDescManage')}</p>
         </Link>
+        <Link to="/administracja/ustawienia-bazy/statusy-projektow" style={adminHubCardStyle}>
+          <strong style={{ fontSize: '1.1rem' }}>{t('settings.projectStatusesTitle')}</strong>
+          <p style={{ margin: '0.5rem 0 0', color: '#666', fontSize: 14 }}>{t('settings.projectStatusesDescManage')}</p>
+        </Link>
         <Link to="/administracja/ustawienia-bazy/wizualne" style={adminHubCardStyle}>
           <strong style={{ fontSize: '1.1rem' }}>{t('settings.visualTitle')}</strong>
           <p style={{ margin: '0.5rem 0 0', color: '#666', fontSize: 14 }}>{t('settings.visualDescManage')}</p>
@@ -346,13 +350,19 @@ function WorkingDaysDefaultsPanel({ profile, theme }: { profile: WdProfile; them
           <span>{t('settings.wdModalStartupShutdown')}</span>
           <input type="number" value={form.startup_shutdown_seconds} onChange={(e) => setField('startup_shutdown_seconds', Number(e.target.value))} style={{ width: 120, padding: 4 }} />
         </label>
-        <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, fontSize: 14 }}>
-          <span>{t('settings.wdModalWorkingDaysYear')}</span>
-          <input type="number" value={form.working_days_year} onChange={(e) => setField('working_days_year', Number(e.target.value))} style={{ width: 120, padding: 4 }} />
+        <label style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, fontSize: 14 }}>
+          <span>
+            {t('settings.wdModalWorkingDaysYear')}
+            <span style={{ display: 'block', marginTop: 2, fontSize: 12, color: '#666', fontWeight: 400, lineHeight: 1.4 }}>{t('settings.wdWorkingDaysHint')}</span>
+          </span>
+          <input type="number" value={form.working_days_year} onChange={(e) => setField('working_days_year', Number(e.target.value))} style={{ width: 120, padding: 4, marginTop: 2 }} title={t('settings.wdWorkingDaysHint')} />
         </label>
-        <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, fontSize: 14 }}>
-          <span>{t('settings.wdModalWorkingWeeks')}</span>
-          <input type="number" min={1} max={52} value={form.working_weeks_per_year} onChange={(e) => setField('working_weeks_per_year', Number(e.target.value))} style={{ width: 120, padding: 4 }} title={t('settings.wdModalWorkingWeeksTitle')} />
+        <label style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, fontSize: 14 }}>
+          <span>
+            {t('settings.wdModalWorkingWeeks')}
+            <span style={{ display: 'block', marginTop: 2, fontSize: 12, color: '#666', fontWeight: 400, lineHeight: 1.4 }}>{t('settings.wdWorkingWeeksHint')}</span>
+          </span>
+          <input type="number" min={1} max={52} value={form.working_weeks_per_year} onChange={(e) => setField('working_weeks_per_year', Number(e.target.value))} style={{ width: 120, padding: 4, marginTop: 2 }} title={t('settings.wdWorkingWeeksHint')} />
         </label>
         <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, fontSize: 14 }}>
           <span>{t('settings.wdModalShiftsPerDay')}</span>
@@ -451,8 +461,16 @@ function SettingsModal({
           <label>{t('settings.wdModalOee')} <input type="number" step="0.01" value={oee_factor} placeholder={ph(defaults?.oee_factor)} onChange={(e) => setOee_factor(e.target.value === '' ? '' : Number(e.target.value))} style={{ marginLeft: 8, padding: 4 }} /></label>
           <label>{t('settings.wdModalShiftMin')} <input type="number" value={shift_time_seconds} placeholder={ph(defaults?.shift_time_seconds)} onChange={(e) => setShift_time_seconds(e.target.value === '' ? '' : Number(e.target.value))} style={{ marginLeft: 8, padding: 4 }} /></label>
           <label>{t('settings.wdModalStartupShutdown')} <input type="number" value={startup_shutdown_seconds} placeholder={ph(defaults?.startup_shutdown_seconds)} onChange={(e) => setStartup_shutdown_seconds(e.target.value === '' ? '' : Number(e.target.value))} style={{ marginLeft: 8, padding: 4 }} /></label>
-          <label>{t('settings.wdModalWorkingDaysYear')} <input type="number" value={working_days_year} placeholder={ph(defaults?.working_days_year)} onChange={(e) => setWorking_days_year(e.target.value === '' ? '' : Number(e.target.value))} style={{ marginLeft: 8, padding: 4 }} /></label>
-          <label>{t('settings.wdModalWorkingWeeks')} <input type="number" min={1} max={52} value={working_weeks_per_year} placeholder={ph(defaults?.working_weeks_per_year)} onChange={(e) => setWorking_weeks_per_year(e.target.value === '' ? '' : Number(e.target.value))} style={{ marginLeft: 8, padding: 4 }} title={t('settings.wdModalWorkingWeeksTitle')} /></label>
+          <label>
+            {t('settings.wdModalWorkingDaysYear')}{' '}
+            <input type="number" value={working_days_year} placeholder={ph(defaults?.working_days_year)} onChange={(e) => setWorking_days_year(e.target.value === '' ? '' : Number(e.target.value))} style={{ marginLeft: 8, padding: 4 }} title={t('settings.wdWorkingDaysHint')} />
+            <span style={{ display: 'block', marginTop: 4, fontSize: 12, color: '#666', lineHeight: 1.4 }}>{t('settings.wdWorkingDaysHint')}</span>
+          </label>
+          <label>
+            {t('settings.wdModalWorkingWeeks')}{' '}
+            <input type="number" min={1} max={52} value={working_weeks_per_year} placeholder={ph(defaults?.working_weeks_per_year)} onChange={(e) => setWorking_weeks_per_year(e.target.value === '' ? '' : Number(e.target.value))} style={{ marginLeft: 8, padding: 4 }} title={t('settings.wdWorkingWeeksHint')} />
+            <span style={{ display: 'block', marginTop: 4, fontSize: 12, color: '#666', lineHeight: 1.4 }}>{t('settings.wdWorkingWeeksHint')}</span>
+          </label>
           <label>
             {t('settings.wdModalShiftsPerDay')}{' '}
             <SearchableSelect value={shifts_per_day === '' ? '' : shifts_per_day} onChange={(e) => setShifts_per_day(e.target.value === '' ? '' : Number(e.target.value))} style={{ marginLeft: 8, padding: 4 }}>

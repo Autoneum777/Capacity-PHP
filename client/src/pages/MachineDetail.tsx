@@ -12,6 +12,7 @@ import { machineStatusFromDb, machineStatusReadonlyStyle, machineStatusSelectSty
 import SortableTh from '../components/SortableTh';
 import { useTableSort, sortRows } from '../utils/tableSort';
 import { useI18n } from '../context/I18nContext';
+import { useProjectStatuses } from '../utils/projectStatuses';
 import { loadColor, type LoadVisualSettings } from '../utils/loadCellColors';
 import BaselineMaterialsSection from '../components/BaselineMaterialsSection';
 
@@ -42,6 +43,7 @@ function machineStatusReadLabelProjectsParity(status: unknown, t: (k: string) =>
 
 export default function MachineDetail() {
   const { t, te } = useI18n();
+  const projectStatuses = useProjectStatuses();
   const location = useLocation();
   const scenarioQs = location.search || '';
   const scenarioIdFromUrl = useMemo(() => {
@@ -225,13 +227,13 @@ export default function MachineDetail() {
                     <td style={{ padding: '0.75rem' }}>
                       <span
                         style={{
-                          background: p.status === 'active' ? 'var(--cap-green)' : p.status === 'RFQ' ? '#ff9800' : '#9e9e9e',
+                          background: projectStatuses.color(p.status),
                           color: 'white',
                           padding: '0.25rem 0.5rem',
                           borderRadius: 4,
                         }}
                       >
-                        {p.status === 'active' ? t('common.active') : p.status === 'RFQ' ? t('common.rfq') : t('common.inactive')}
+                        {projectStatuses.label(p.status)}
                       </span>
                     </td>
                     <td style={{ padding: '0.75rem' }}>

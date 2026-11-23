@@ -7,6 +7,20 @@ function scenario_status(mixed $value): ?string
     return in_array($text, ['active', 'inactive', 'RFQ'], true) ? $text : null;
 }
 
+/** Status projektu z migawki; własne statusy (poza active/inactive) w scenariuszu traktujemy jak RFQ. */
+function scenario_project_status(mixed $value): string
+{
+    $text = trim((string) ($value ?? ''));
+    if ($text === '') {
+        return 'active';
+    }
+    $known = scenario_status($text);
+    if ($known !== null) {
+        return $known;
+    }
+    return strtolower($text) === 'active' ? 'active' : 'RFQ';
+}
+
 function scenario_part_status(array $bundle, array $part): string
 {
     $own = scenario_status($part['status'] ?? null);
@@ -15,7 +29,7 @@ function scenario_part_status(array $bundle, array $part): string
     }
     foreach ($bundle['projects'] ?? [] as $project) {
         if ((int) ($project['id'] ?? 0) === (int) ($part['project_id'] ?? 0)) {
-            return scenario_status($project['status'] ?? null) ?? 'active';
+            return scenario_project_status($project['status'] ?? null);
         }
     }
     return 'active';
@@ -34,7 +48,7 @@ function scenario_operation_status(array $bundle, array $operation): string
     }
     foreach ($bundle['projects'] ?? [] as $project) {
         if ((int) ($project['id'] ?? 0) === (int) ($operation['project_id'] ?? 0)) {
-            return scenario_status($project['status'] ?? null) ?? 'active';
+            return scenario_project_status($project['status'] ?? null);
         }
     }
     return 'active';
@@ -283,6 +297,12 @@ function scenario_calculator_database(PDO $pdo, int $id): ?PDO
     $operations = [];
     $projectIds = [];
     foreach ($bundle['operations'] as $operation) {
+        if (is_array($operation) && array_key_exists('is_active', $operation) && (int) $operation['is_active'] === 0) {
+            continue;
+        }
+        if (is_array($operation)) {
+            $operation['is_active'] = 1;
+        }
         $status = scenario_operation_status($bundle, $operation);
         if ($status === 'inactive' || ($status === 'RFQ' && !$includeRfq)) {
             continue;

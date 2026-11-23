@@ -128,31 +128,27 @@ function calc_weeks_before(int $year, int $fromMonth, int $fromWeek): int
     return max(0, $count + $week - 1);
 }
 
-function calc_settings(PDO $pdo, int $year): array
+/**
+ * Profil parametrów (Capacity / OCU) dla bieżącego żądania.
+ * Scenariusze zawsze liczą profilem Capacity, niezależnie od przełącznika w nagłówku.
+ */
+function calc_settings_profile(): string
 {
-    static $template = null;
+    if ((int) ($_GET['scenarioId'] ?? 0) > 0) {
+        return 'capacity';
+    }
+    return ($_GET['settingsProfile'] ?? '') === 'ocu' ? 'ocu' : 'capacity';
+}
+
+function calc_settings(PDO $pdo, int $year, ?string $profile = null): array
+{
+    static $templates = [];
     static $byYear = [];
-    if (isset($byYear[$year])) {
-        return $byYear[$year];
+    $profile = $profile === 'ocu' ? 'ocu' : ($profile === 'capacity' ? 'capacity' : calc_settings_profile());
+    if (isset($byYear[$profile][$year])) {
+        return $byYear[$profile][$year];
     }
-    $stmt = $pdo->prepare(
-        'SELECT working_days_year, oee_factor, shift_time_seconds, startup_shutdown_seconds, working_weeks_per_year, shifts_per_day
-         FROM working_days WHERE year = ?'
-    );
-    $stmt->execute([$year]);
-    $row = $stmt->fetch();
-    if ($row) {
-        $byYear[$year] = [
-            'working_days_year' => (float) $row['working_days_year'],
-            'oee_factor' => (float) $row['oee_factor'],
-            'shift_time_seconds' => (float) $row['shift_time_seconds'],
-            'startup_shutdown_seconds' => (float) $row['startup_shutdown_seconds'],
-            'working_weeks_per_year' => (float) $row['working_weeks_per_year'],
-            'shifts_per_day' => (float) $row['shifts_per_day'],
-        ];
-        return $byYear[$year];
-    }
-    if ($template === null) {
+    if (!isset($templates[$profile])) {
         $defaults = [
             'working_days_year' => 252.0,
             'oee_factor' => 0.85,
@@ -161,24 +157,34 @@ function calc_settings(PDO $pdo, int $year): array
             'working_weeks_per_year' => 48.0,
             'shifts_per_day' => 3.0,
         ];
-        $keys = [
-            'working_days_year' => 'capacity_default_working_days_year',
-            'oee_factor' => 'capacity_default_oee_factor',
-            'shift_time_seconds' => 'capacity_default_shift_time_seconds',
-            'startup_shutdown_seconds' => 'capacity_default_startup_shutdown_seconds',
-            'working_weeks_per_year' => 'capacity_default_working_weeks_per_year',
-            'shifts_per_day' => 'capacity_default_shifts_per_day',
-        ];
         $map = setting_map($pdo);
-        foreach ($keys as $field => $key) {
+        foreach (array_keys($defaults) as $field) {
+            $key = $profile . '_default_' . $field;
             if (isset($map[$key]) && is_numeric($map[$key])) {
                 $defaults[$field] = (float) $map[$key];
             }
         }
-        $template = $defaults;
+        $templates[$profile] = $defaults;
     }
-    $byYear[$year] = $template;
-    return $template;
+    $template = $templates[$profile];
+    $table = $profile === 'ocu' ? 'working_days_ocu' : 'working_days';
+    $stmt = $pdo->prepare(
+        "SELECT working_days_year, oee_factor, shift_time_seconds, startup_shutdown_seconds, working_weeks_per_year, shifts_per_day
+         FROM {$table} WHERE year = ?"
+    );
+    $stmt->execute([$year]);
+    $row = $stmt->fetch();
+    $settings = $template;
+    if ($row) {
+        // Puste pole nadpisania = wartość z danych podstawowych danego profilu.
+        foreach (array_keys($template) as $field) {
+            if (isset($row[$field]) && $row[$field] !== '' && is_numeric($row[$field])) {
+                $settings[$field] = (float) $row[$field];
+            }
+        }
+    }
+    $byYear[$profile][$year] = $settings;
+    return $settings;
 }
 
 function calc_volume_unit(mixed $unit): string
@@ -284,7 +290,7 @@ function calc_effective_volume(array $ctx, int $projectId, int $partId, int $yea
         if ($mode === 'share' && $pvc && (float) $pvc['volume_value'] > 0) {
             $sharePct = $ctx['contractShare'][$partId][$year] ?? $part['contract_volume_share_percent'] ?? null;
             if ($sharePct !== null) {
-                $share = max(0.0, min(100.0, (float) $sharePct)) / 100;
+                $share = max(0.0, (float) $sharePct) / 100;
                 return [
                     'volume_value' => (float) $pvc['volume_value'] * $share,
                     'volume_unit' => calc_volume_unit($pvc['volume_unit']),
@@ -329,7 +335,7 @@ function calc_effective_volume(array $ctx, int $projectId, int $partId, int $yea
     if ($mode === 'share' && $pv) {
         $sharePct = $ctx['share'][$partId][$year] ?? $part['volume_share_percent'] ?? null;
         if ($sharePct !== null) {
-            $share = max(0.0, min(100.0, (float) $sharePct)) / 100;
+            $share = max(0.0, (float) $sharePct) / 100;
             return [
                 'volume_value' => (float) $pv['volume_value'] * $share,
                 'volume_unit' => calc_volume_unit($pv['volume_unit']),
@@ -792,7 +798,8 @@ function calculator_client_rfq_machine_ids(PDO $pdo, array $clientNamesUpper): a
         'SELECT DISTINCT o.machine_id
          FROM operations o
          JOIN projects p ON p.id = o.project_id
-         WHERE p.status = \'RFQ\'
+         WHERE LOWER(p.status) <> \'active\'
+           AND COALESCE(o.is_active, 1) = 1
            AND o.id IN (' . $opPh . ')
            AND UPPER(TRIM(p.client)) IN (' . $clientPh . ')'
     );
@@ -815,7 +822,7 @@ function calculator_rfq_operations(PDO $pdo): array
          JOIN projects p ON p.id = o.project_id
          JOIN parts pt ON pt.id = o.part_id
          LEFT JOIN part_designations pd ON pd.id = pt.designation_id
-         WHERE p.status = \'RFQ\' AND o.id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')'
+         WHERE LOWER(p.status) <> \'active\' AND COALESCE(o.is_active, 1) = 1 AND o.id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')'
     );
     $stmt->execute($ids);
     $ops = [];
@@ -881,6 +888,7 @@ function calculator_machines(PDO $pdo, int $yearFrom, int $yearTo, array $status
     if ($machines === []) {
         return [];
     }
+    $badgeMap = project_status_badge_map($pdo);
 
     $ops = [];
     foreach ($pdo->query(
@@ -892,7 +900,7 @@ function calculator_machines(PDO $pdo, int $yearFrom, int $yearTo, array $status
          JOIN projects p ON p.id = o.project_id
          JOIN parts pt ON pt.id = o.part_id
          LEFT JOIN part_designations pd ON pd.id = pt.designation_id
-         WHERE p.status = 'active'"
+         WHERE p.status = 'active' AND COALESCE(o.is_active, 1) = 1"
     ) as $op) {
         $op['operation_id'] = (int) $op['operation_id'];
         $op['project_id'] = (int) $op['project_id'];
@@ -931,6 +939,7 @@ function calculator_machines(PDO $pdo, int $yearFrom, int $yearTo, array $status
             $altUsed = 0;
             $altUnused = 0;
             $hasRfq = false;
+            $statusBadges = [];
             $details = [];
             $materialBucket = [];
             foreach ($machineOps as $op) {
@@ -942,8 +951,12 @@ function calculator_machines(PDO $pdo, int $yearFrom, int $yearTo, array $status
                 $demand = calc_operation_demand($machine, $op, $weekly, $baseline['materials']);
                 $seconds = $demand['seconds'];
                 $required += $seconds;
-                if (strtoupper((string) $op['project_status']) === 'RFQ' && $weekly > 1e-9) {
+                if (project_status_is_other($op['project_status'] ?? '') && $weekly > 1e-9) {
                     $hasRfq = true;
+                    $badgeKey = strtolower((string) ($op['project_status'] ?? ''));
+                    if (isset($badgeMap[$badgeKey])) {
+                        $statusBadges[$badgeKey] = $badgeMap[$badgeKey];
+                    }
                 }
                 if ($demand['alt'] && $weekly > 1e-9) {
                     $altRelevant++;
@@ -967,8 +980,12 @@ function calculator_machines(PDO $pdo, int $yearFrom, int $yearTo, array $status
                         $details[$key] = ['project_label' => $projectLabel, 'detail_label' => $label, 'required' => 0.0, 'has_rfq' => false];
                     }
                     $details[$key]['required'] += $seconds;
-                    if (strtoupper((string) $op['project_status']) === 'RFQ') {
+                    if (project_status_is_other($op['project_status'] ?? '')) {
                         $details[$key]['has_rfq'] = true;
+                        $badgeKey = strtolower((string) ($op['project_status'] ?? ''));
+                        if (isset($badgeMap[$badgeKey])) {
+                            $details[$key]['badge_label'] = $badgeMap[$badgeKey]['label'];
+                        }
                     }
                     foreach ($demand['materials'] as $materialRow) {
                         calc_material_bucket_add($materialBucket, $materialRow, $projectLabel, $label);
@@ -1015,6 +1032,7 @@ function calculator_machines(PDO $pdo, int $yearFrom, int $yearTo, array $status
                     'contribution_percent' => $availability > 0 ? round(($detail['required'] / $availability) * 10000) / 100 : 0,
                     'share_percent' => $required > 0 ? round(($detail['required'] / $required) * 10000) / 100 : 0,
                     'has_rfq' => $detail['has_rfq'],
+                    'badge_label' => $detail['badge_label'] ?? '',
                 ];
             }
             usort($breakdown, fn(array $a, array $b): int => $b['contribution_percent'] <=> $a['contribution_percent']);
@@ -1026,6 +1044,7 @@ function calculator_machines(PDO $pdo, int $yearFrom, int $yearTo, array $status
                 'alternative_border' => $border,
                 'detail_breakdown' => $breakdown,
                 'has_rfq' => $hasRfq,
+                'status_badges' => array_values($statusBadges),
             ];
             if ($isBaseline) {
                 $yearCell['material_breakdown'] = calc_material_breakdown($materialBucket, $availability);
@@ -1109,7 +1128,7 @@ function calculator_machine_ids(PDO $pdo): ?array
             'SELECT DISTINCT o.machine_id
              FROM operations o
              JOIN projects p ON p.id = o.project_id
-             WHERE p.status = \'active\' AND UPPER(TRIM(p.client)) IN (' . implode(',', array_fill(0, count($names), '?')) . ')'
+             WHERE p.status = \'active\' AND COALESCE(o.is_active, 1) = 1 AND UPPER(TRIM(p.client)) IN (' . implode(',', array_fill(0, count($names), '?')) . ')'
         );
         $stmt->execute($names);
         $ids = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
@@ -1319,7 +1338,7 @@ function calc_period_stats(
         }
         $details[$key]['required'] += $seconds;
         $details[$key]['volume'] += $weekly;
-        if (strtoupper((string) ($op['project_status'] ?? '')) === 'RFQ') {
+        if (project_status_is_other($op['project_status'] ?? '')) {
             $details[$key]['has_rfq'] = true;
         }
         foreach ($demand['materials'] as $materialRow) {
@@ -1392,7 +1411,7 @@ function calculator_operations(PDO $pdo, ?array $machineIds): array
             JOIN projects p ON p.id = o.project_id
             JOIN parts pt ON pt.id = o.part_id
             LEFT JOIN part_designations pd ON pd.id = pt.designation_id
-            WHERE p.status = 'active'";
+            WHERE p.status = 'active' AND COALESCE(o.is_active, 1) = 1";
     $params = [];
     if ($machineIds !== null) {
         if ($machineIds === []) {
@@ -1613,7 +1632,7 @@ function calculator_breakdown_series(PDO $pdo, array $machines, int $year, ?int 
                 $clients[$client]['projects'][$projectId]['details'][$label] = ['required' => 0.0, 'has_rfq' => false];
             }
             $clients[$client]['projects'][$projectId]['details'][$label]['required'] += $seconds;
-            if (strtoupper((string) ($op['project_status'] ?? '')) === 'RFQ') {
+            if (project_status_is_other($op['project_status'] ?? '')) {
                 $clients[$client]['projects'][$projectId]['details'][$label]['has_rfq'] = true;
             }
         }

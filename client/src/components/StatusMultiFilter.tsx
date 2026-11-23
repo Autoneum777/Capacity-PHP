@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useStatusLabels } from '../i18n/useStatusLabels';
 
-export type ProjectStatusFilterValue = 'active' | 'inactive' | 'RFQ';
+/** Kod statusu — wbudowane (active / inactive / RFQ) albo własny status projektu. */
+export type ProjectStatusFilterValue = string;
 
 const STATUS_VALUES: ProjectStatusFilterValue[] = ['active', 'inactive', 'RFQ'];
 
@@ -10,14 +11,18 @@ export default function StatusMultiFilter({
   selected,
   onChange,
   style,
+  options,
 }: {
   selected: ProjectStatusFilterValue[];
   onChange: (next: ProjectStatusFilterValue[]) => void;
   style?: CSSProperties;
+  /** Własna lista statusów (np. ze słownika projektów); domyślnie active / inactive / RFQ. */
+  options?: { value: ProjectStatusFilterValue; label: string }[];
 }) {
   const { label, allStatuses, clearFilter } = useStatusLabels();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const items = options ?? STATUS_VALUES.map((v) => ({ value: v, label: label(v) }));
 
   useEffect(() => {
     if (!open) return;
@@ -33,8 +38,8 @@ export default function StatusMultiFilter({
     else onChange([...selected, v]);
   };
 
-  const summary =
-    selected.length === 0 ? allStatuses : selected.map((s) => label(s)).join(', ');
+  const labelOf = (v: ProjectStatusFilterValue) => items.find((item) => item.value === v)?.label ?? label(v);
+  const summary = selected.length === 0 ? allStatuses : selected.map((s) => labelOf(s)).join(', ');
 
   return (
     <div ref={wrapRef} style={{ position: 'relative', width: '100%', ...style }}>
@@ -70,13 +75,13 @@ export default function StatusMultiFilter({
             boxShadow: '0 4px 14px rgba(0,0,0,0.12)',
           }}
         >
-          {STATUS_VALUES.map((v) => (
+          {items.map((item) => (
             <label
-              key={v}
+              key={item.value}
               style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 0', cursor: 'pointer', fontSize: 13 }}
             >
-              <input type="checkbox" checked={selected.includes(v)} onChange={() => toggle(v)} />
-              {label(v)}
+              <input type="checkbox" checked={selected.includes(item.value)} onChange={() => toggle(item.value)} />
+              {item.label}
             </label>
           ))}
           <button
