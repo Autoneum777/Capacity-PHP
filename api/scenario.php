@@ -272,7 +272,7 @@ function scenario_calculator_database(PDO $pdo, int $id): ?PDO
     $memory->exec('ATTACH DATABASE ' . $memory->quote($path) . ' AS src');
     foreach ([
         'machines', 'process_phases', 'part_designations', 'admin_settings', 'working_days',
-        'nest_machines', 'machine_alternatives',
+        'nest_machines', 'machine_alternatives', 'project_statuses',
     ] as $table) {
         scenario_copy_table($memory, $table, false);
     }
