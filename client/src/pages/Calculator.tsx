@@ -757,12 +757,13 @@ function callOffCellTitle(
   t: (key: string, params?: Record<string, string | number>) => string,
   volumePeriod: 'annual' | 'monthly' | 'weekly',
   allocEnabled = false,
-  callOffVolumePeriod?: 'annual' | 'monthly' | 'weekly'
+  callOffVolumePeriod?: 'annual' | 'monthly' | 'weekly',
+  titles?: { base: string; other: string }
 ): string {
   const coPeriod = callOffVolumePeriod ?? volumePeriod;
   const alloc = allocEnabled ? `${t('calculator.tooltip.openAlloc', { year })}\n\n` : '';
   const base = formatDetailBreakdownSection(
-    t('callOffs.tooltipBaseSection'),
+    titles?.base ?? t('callOffs.tooltipBaseSection'),
     baseBreakdown,
     t,
     locale,
@@ -770,7 +771,7 @@ function callOffCellTitle(
     true
   );
   const co = formatDetailBreakdownSection(
-    t('callOffs.tooltipSapSection'),
+    titles?.other ?? t('callOffs.tooltipSapSection'),
     mergeCallOffBreakdownWithBase(callOffBreakdown, baseBreakdown),
     t,
     locale,
@@ -1138,6 +1139,8 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
     fileMinYear?: number | null;
   } | null>(null);
   const [scenarioCallOffComparisonId, setScenarioCallOffComparisonId] = useState<number | null>(null);
+  /** Scenariusz-porównanie: A = ten scenariusz (górny kafelek), B = produkcja albo inny scenariusz (dolny kafelek). */
+  const [scenarioCompare, setScenarioCompare] = useState<{ scenarioName: string; targetName: string } | null>(null);
   const [scenarioCallOffMeta, setScenarioCallOffMeta] = useState<{
     name: string;
     source_filename?: string | null;
@@ -1145,7 +1148,14 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
   /** Dual tylko w Call offs albo w aktywnym scenariuszu z podpiętym Call offs — nigdy w Wersji produkcyjnej. */
   const scenarioCallOffDual =
     scenarioActive && scenarioCallOffComparisonId != null && scenarioCallOffComparisonId > 0;
-  const dualBarsMode = callOffMode || scenarioCallOffDual;
+  const scenarioCompareDual = scenarioActive && scenarioCompare != null;
+  const dualBarsMode = callOffMode || scenarioCallOffDual || scenarioCompareDual;
+  const dualTitles = scenarioCompare
+    ? {
+        base: t('scenarioCompare.tooltipTop', { name: scenarioCompare.scenarioName }),
+        other: t('scenarioCompare.tooltipBottom', { name: scenarioCompare.targetName }),
+      }
+    : undefined;
   /** Nie ładuj kalkulatora z domyślnym zakresem 12 lat zanim znanę będą lata Call offs / metadane scenariusza. */
   const [timelineYearsReady, setTimelineYearsReady] = useState(() => {
     if (callOffMode) return false;
@@ -1424,11 +1434,21 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
     setLoading(true);
     setScenarioCallOffComparisonId(null);
     setScenarioCallOffMeta(null);
+    setScenarioCompare(null);
     api.scenarios
       .get(scenarioId)
       .then(async (s) => {
         if (cancelled) return;
         setActiveScenario(scenarioId, s.name);
+        if (s.compare_mode === 'live' || s.compare_mode === 'scenario') {
+          setScenarioCompare({
+            scenarioName: s.name,
+            targetName:
+              s.compare_mode === 'live'
+                ? t('scenarioCompare.liveName')
+                : s.compare_scenario_name || `#${s.compare_scenario_id ?? ''}`,
+          });
+        }
         const coId = s.source_call_off_comparison_id;
         if (coId != null && coId > 0) {
           yearsLockedByCallOffRef.current = true;
@@ -1512,8 +1532,12 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
       const res = await api.callOffs.calculator(callOffComparisonId, params);
       return { yearFrom: res.yearFrom, yearTo: res.yearTo, machines: res.machines };
     }
+    if (scenarioCompareDual && scenarioId != null && scenarioId > 0) {
+      const res = await api.scenarios.compareCalculator(scenarioId, params);
+      return { yearFrom: res.yearFrom, yearTo: res.yearTo, machines: res.machines };
+    }
     return api.capacity.calculator(buildCalcApiParams() as Parameters<typeof api.capacity.calculator>[0]);
-  }, [buildCalcApiParams, callOffMode, callOffComparisonId]);
+  }, [buildCalcApiParams, callOffMode, callOffComparisonId, scenarioCompareDual, scenarioId]);
 
   useEffect(() => {
     if (!timelineYearsReady) return;
@@ -1538,7 +1562,7 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
   useEffect(() => {
     setPeriodCache({});
     setSopEopMarkerIndex(new Map());
-  }, [buildCalcApiParams, callOffMode, callOffComparisonId]);
+  }, [buildCalcApiParams, callOffMode, callOffComparisonId, scenarioCompareDual]);
 
   useEffect(() => {
     if (!postAllocationRefresh) return;
@@ -1836,6 +1860,11 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
             .periodBreakdown(callOffComparisonId, { ...params, year, machineIds })
             .then((res) => ({ year, machines: res.machines as PeriodBreakdownMachine[] }));
         }
+        if (scenarioCompareDual && scenarioId != null && scenarioId > 0) {
+          return api.scenarios
+            .comparePeriodBreakdown(scenarioId, { ...(params as Record<string, string | number | boolean | undefined | null>), year, machineIds })
+            .then((res) => ({ year, machines: res.machines as PeriodBreakdownMachine[] }));
+        }
         return api.capacity
           .periodBreakdown({ ...(params as Parameters<typeof api.capacity.periodBreakdown>[0]), year, machineIds })
           .then((res) => ({ year, machines: res.machines as PeriodBreakdownMachine[] }));
@@ -1878,7 +1907,7 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
       cancelled = true;
       setPeriodLoading(false);
     };
-  }, [yearsNeedingPeriodData, periodCache, displayedMachines, buildCalcApiParams, callOffMode, callOffComparisonId]);
+  }, [yearsNeedingPeriodData, periodCache, displayedMachines, buildCalcApiParams, callOffMode, callOffComparisonId, scenarioCompareDual, scenarioId]);
 
   useEffect(() => {
     setMachinesPage(1);
@@ -3056,7 +3085,15 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
             </span>
           ) : (
             scenarioId != null && !isNaN(scenarioId) && (
-              <span style={{ fontSize: 16, fontWeight: 400, color: '#666' }}>({scenarioTitleSuffix})</span>
+              <>
+                <span style={{ fontSize: 16, fontWeight: 400, color: '#666' }}>({scenarioTitleSuffix})</span>
+                {scenarioCompareDual && scenarioCompare && (
+                  <span style={{ fontSize: 16, fontWeight: 400, color: '#00695c' }}>
+                    {' '}
+                    ({t('scenarioCompare.legend', { a: scenarioCompare.scenarioName, b: scenarioCompare.targetName })})
+                  </span>
+                )}
+              </>
             )
           )}
         </h1>
@@ -3086,6 +3123,21 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
           )}
         </div>
       </div>
+      {scenarioCompareDual && scenarioCompare && (
+        <p
+          style={{
+            margin: '0 0 1rem',
+            padding: '0.6rem 0.85rem',
+            background: '#e0f2f1',
+            border: '1px solid #80cbc4',
+            borderRadius: 8,
+            color: '#00695c',
+            fontSize: 14,
+          }}
+        >
+          {t('scenarioCompare.banner', { a: scenarioCompare.scenarioName, b: scenarioCompare.targetName })}
+        </p>
+      )}
       {scenarioCallOffDual && scenarioCallOffMeta && (
         <p
           style={{
@@ -3580,7 +3632,9 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
                             locale,
                             t,
                             volumePeriod,
-                            tableCanAllocate && isYearCell
+                            tableCanAllocate && isYearCell,
+                            undefined,
+                            dualTitles
                           ))
                     : isYearCell
                       ? (isBaselineMachine ? '' : percentCellTitle(yearForCell, altB, baseBreakdown, locale, t, tableCanAllocate))
@@ -3658,8 +3712,8 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
                                 <DualBaselineMaterialBreakdownTooltip
                                   baseItems={matBreakdownRaw ?? []}
                                   callOffItems={callOffMatBreakdownRaw ?? []}
-                                  baseTitle={t('callOffs.tooltipBaseSection')}
-                                  callOffTitle={t('callOffs.tooltipSapSection')}
+                                  baseTitle={dualTitles?.base ?? t('callOffs.tooltipBaseSection')}
+                                  callOffTitle={dualTitles?.other ?? t('callOffs.tooltipSapSection')}
                                 />
                               )
                             : matBreakdownRaw
@@ -3790,7 +3844,9 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
                                   locale,
                                   t,
                                   volumePeriod,
-                                  false
+                                  false,
+                                  undefined,
+                                  dualTitles
                                 ))
                           : (isBaselineMachineVert
                               ? ''
@@ -3849,8 +3905,8 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
                                       <DualBaselineMaterialBreakdownTooltip
                                         baseItems={vertMatBreakdownRaw ?? []}
                                         callOffItems={vertCallOffMatBreakdownRaw ?? []}
-                                        baseTitle={t('callOffs.tooltipBaseSection')}
-                                        callOffTitle={t('callOffs.tooltipSapSection')}
+                                        baseTitle={dualTitles?.base ?? t('callOffs.tooltipBaseSection')}
+                                        callOffTitle={dualTitles?.other ?? t('callOffs.tooltipSapSection')}
                                       />
                                     )
                                   : vertMatBreakdownRaw

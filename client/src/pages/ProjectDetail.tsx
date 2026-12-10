@@ -523,6 +523,15 @@ function ProjectOperationsTab({
     }),
     [project.sop, project.eop, project.project_volumes]
   );
+  const partInactiveBadge = (op: any) => {
+    const part = partById.get(Number(op?.part_id));
+    if (!part || part.detail?.status !== 'inactive') return null;
+    return (
+      <span title={t('projectDetailExtra.partInactiveHint')} style={{ marginLeft: 8, fontSize: 11, color: '#616161', fontWeight: 700 }}>
+        {t('projectDetailExtra.partInactive')}
+      </span>
+    );
+  };
   const detailLabelForOperation = (op: any): string => {
     if (op?.is_set) return String(op.part_designation ?? 'Set');
     const fromPart = partLabelById.get(Number(op?.part_id));
@@ -686,7 +695,7 @@ function ProjectOperationsTab({
             </span>
           )}
         </td>
-        <td style={{ padding: '0.75rem' }}>{detailLabelForOperation(op)}</td>
+        <td style={{ padding: '0.75rem' }}>{detailLabelForOperation(op)}{partInactiveBadge(op)}</td>
         <td style={{ padding: '0.75rem' }}>{op.phase_name}</td>
         <td style={{ padding: '0.75rem' }}>{cycleCell(op)}</td>
         <td style={{ padding: '0.75rem' }}>{volumeCell(op)}</td>
@@ -816,7 +825,7 @@ function ProjectOperationsTab({
                       </span>
                     )}
                   </td>
-                  <td style={{ padding: '0.75rem' }}>{detailLabelForOperation(root)}</td>
+                  <td style={{ padding: '0.75rem' }}>{detailLabelForOperation(root)}{partInactiveBadge(root)}</td>
                   <td style={{ padding: '0.75rem' }}>{root.phase_name}</td>
                   <td style={{ padding: '0.75rem' }}>{cycleCell(root)}</td>
                   <td style={{ padding: '0.75rem' }}>{volumeCell(root)}</td>
@@ -2467,6 +2476,8 @@ function PartVolumeRow({
     }
   };
 
+  const partInactive = part.detail?.status === 'inactive';
+
   const partAddYearControls =
     !contractColumn && (mode === 'share' || mode === 'override') ? (
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 8, marginBottom: 4 }}>
@@ -2563,8 +2574,15 @@ function PartVolumeRow({
   }, []);
 
   return (
-    <div key={contractColumn ? `${part.id}-c` : `${part.id}-p`} style={{ border: '1px solid #e0e0e0', borderRadius: 8, padding: '1rem', marginBottom: contractColumn ? 0 : '1rem', background: contractColumn ? '#fffbf5' : '#fafafa', minWidth: 0, maxWidth: '100%' }}>
-      <div style={{ fontWeight: 600, marginBottom: 4 }}>{label}{contractColumn ? t('projectDetailExtra.contractColumnSuffix') : ''}</div>
+    <div key={contractColumn ? `${part.id}-c` : `${part.id}-p`} style={{ border: '1px solid #e0e0e0', borderRadius: 8, padding: '1rem', marginBottom: contractColumn ? 0 : '1rem', background: partInactive ? '#f0f0f0' : contractColumn ? '#fffbf5' : '#fafafa', opacity: partInactive ? 0.8 : 1, minWidth: 0, maxWidth: '100%' }}>
+      <div style={{ fontWeight: 600, marginBottom: 4, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+        <span>{label}{contractColumn ? t('projectDetailExtra.contractColumnSuffix') : ''}</span>
+        {partInactive && (
+          <span title={t('projectDetailExtra.partInactiveHint')} style={{ fontSize: 11, color: '#616161', background: '#e0e0e0', borderRadius: 10, padding: '1px 8px' }}>
+            {t('projectDetailExtra.partInactive')}
+          </span>
+        )}
+      </div>
       {!contractColumn && (
         <div style={{ display: 'flex', justifyContent: 'flex-start', marginBottom: 10 }}>
           <button

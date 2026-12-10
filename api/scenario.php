@@ -258,12 +258,25 @@ function scenario_calculator_database(PDO $pdo, int $id): ?PDO
     if (scenario_hidden($pdo, $auth, $id)) {
         return null;
     }
+    return scenario_build_calculator_database($pdo, $id);
+}
+
+/** Baza w pamięci ze snapshotu scenariusza — bez sprawdzania uprawnień (użycie wewnętrzne, np. raporty importu). */
+function scenario_build_calculator_database(PDO $pdo, int $id): ?PDO
+{
     $row = scenario_row($pdo, $id);
     if (!$row) {
         return null;
     }
-    $bundle = scenario_decode((string) $row['snapshot']);
-    $includeRfq = !scenario_archived($row);
+    return scenario_memory_database($pdo, scenario_decode((string) $row['snapshot']), !scenario_archived($row));
+}
+
+/**
+ * Baza w pamięci z paczki scenariusza. $includeRfq = false odtwarza widok produkcyjny
+ * (operacje projektów RFQ są pomijane), true — widok scenariusza (RFQ jako aktywne).
+ */
+function scenario_memory_database(PDO $pdo, array $bundle, bool $includeRfq): PDO
+{
     $memory = new PDO('sqlite::memory:');
     $memory->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $memory->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
@@ -383,6 +396,10 @@ function scenario_public_row(array $row): array
         'updated_at' => $row['updated_at'] ?? null,
         'archived_at' => $row['archived_at'] ?? null,
         'is_confidential' => (int) ($row['is_confidential'] ?? 0),
+        'compare_mode' => in_array((string) ($row['compare_mode'] ?? ''), ['live', 'scenario'], true) ? (string) $row['compare_mode'] : null,
+        'compare_scenario_id' => isset($row['compare_scenario_id']) && $row['compare_scenario_id'] !== null ? (int) $row['compare_scenario_id'] : null,
+        'compare_scenario_name' => $row['compare_scenario_name'] ?? null,
+        'is_auto' => (int) ($row['is_auto'] ?? 0),
     ];
 }
 
@@ -391,9 +408,10 @@ function scenario_list(PDO $pdo): void
     scenario_freeze_legacy_baseline_materials($pdo);
     $auth = require_permission($pdo, 'scenarios.view');
     $archived = ($_GET['archived'] ?? '') === '1' || strtolower((string) ($_GET['archived'] ?? '')) === 'true';
-    $sql = 'SELECT s.*, ps.name AS source_scenario_name, co.name AS source_call_off_name
+    $sql = 'SELECT s.*, ps.name AS source_scenario_name, co.name AS source_call_off_name, cs.name AS compare_scenario_name
             FROM scenarios s
             LEFT JOIN scenarios ps ON ps.id = s.source_scenario_id
+            LEFT JOIN scenarios cs ON cs.id = s.compare_scenario_id
             LEFT JOIN call_off_comparisons co ON co.id = s.source_call_off_comparison_id
             WHERE ' . ($archived ? 's.archived_at IS NOT NULL' : 's.archived_at IS NULL') . '
             ORDER BY ' . ($archived ? 's.archived_at DESC, s.created_at DESC' : 's.created_at DESC');
@@ -407,6 +425,17 @@ function scenario_list(PDO $pdo): void
     json_response(200, $rows);
 }
 
+/** Dokłada nazwę scenariusza porównawczego do wiersza (dla scenario_public_row). */
+function scenario_with_compare_name(PDO $pdo, array $row): array
+{
+    $compareId = (int) ($row['compare_scenario_id'] ?? 0);
+    if ($compareId > 0 && !isset($row['compare_scenario_name'])) {
+        $other = scenario_row($pdo, $compareId);
+        $row['compare_scenario_name'] = $other['name'] ?? null;
+    }
+    return $row;
+}
+
 function scenario_get(PDO $pdo, int $id): void
 {
     $auth = require_permission($pdo, 'scenarios.view');
@@ -417,7 +446,7 @@ function scenario_get(PDO $pdo, int $id): void
     if (!$row) {
         json_response(404, ['error' => 'Not found']);
     }
-    $public = scenario_public_row($row);
+    $public = scenario_public_row(scenario_with_compare_name($pdo, $row));
     $public['snapshot'] = scenario_decode((string) $row['snapshot']);
     json_response(200, $public);
 }
@@ -437,6 +466,12 @@ function scenario_create(PDO $pdo): void
     }
     $sourceId = is_numeric($body['sourceScenarioId'] ?? null) ? (int) $body['sourceScenarioId'] : 0;
     $callOffId = is_numeric($body['sourceCallOffComparisonId'] ?? null) ? (int) $body['sourceCallOffComparisonId'] : 0;
+    $compareMode = strtolower(trim((string) ($body['compareMode'] ?? '')));
+    $compareScenarioId = is_numeric($body['compareScenarioId'] ?? null) ? (int) $body['compareScenarioId'] : 0;
+    if (!in_array($compareMode, ['live', 'scenario'], true)) {
+        $compareMode = '';
+        $compareScenarioId = 0;
+    }
     $confidential = ($body['confidential'] ?? false) === true || ($body['confidential'] ?? '') === 1 || strtolower((string) ($body['confidential'] ?? '')) === 'true';
     if ($confidential && !scenario_can_view_confidential($auth)) {
         json_response(403, ['error' => 'Brak uprawnienia do tworzenia scenariuszy poufnych.']);
@@ -466,10 +501,23 @@ function scenario_create(PDO $pdo): void
             json_response(400, ['error' => 'Wybrane porównanie Call off nie ma zaimportowanych wolumenów.']);
         }
     }
+    if ($compareMode === 'scenario') {
+        if ($compareScenarioId <= 0 || scenario_hidden($pdo, $auth, $compareScenarioId) || !scenario_row($pdo, $compareScenarioId)) {
+            json_response(400, ['error' => 'Nie znaleziono scenariusza wybranego do porównania.']);
+        }
+        if ($sourceId > 0 && $sourceId === $compareScenarioId) {
+            json_response(400, ['error' => 'Do porównania wybierz inny scenariusz niż punkt wyjścia.']);
+        }
+    } elseif ($compareMode === 'live') {
+        $compareScenarioId = 0;
+        if ($sourceId === 0) {
+            json_response(400, ['error' => 'Punkt wyjścia i porównanie to ta sama wersja produkcyjna — wybierz scenariusz jako punkt wyjścia lub jako porównanie.']);
+        }
+    }
     $now = date('Y-m-d H:i:s');
     $pdo->prepare(
-        'INSERT INTO scenarios (name, created_at, snapshot, scenario_scope, source_scenario_id, source_call_off_comparison_id, is_confidential, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO scenarios (name, created_at, snapshot, scenario_scope, source_scenario_id, source_call_off_comparison_id, is_confidential, updated_at, compare_mode, compare_scenario_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )->execute([
         $name,
         $now,
@@ -479,8 +527,160 @@ function scenario_create(PDO $pdo): void
         $callOffId > 0 ? $callOffId : null,
         $confidential ? 1 : 0,
         $now,
+        $compareMode !== '' ? $compareMode : null,
+        $compareMode === 'scenario' ? $compareScenarioId : null,
     ]);
     scenario_get($pdo, (int) $pdo->lastInsertId());
+}
+
+/**
+ * Automatyczny scenariusz „RRRR-MM-DD auto” — zrzut produkcji sprzed zmiany (np. importu wolumenów SONAR).
+ * Zwraca ['id' => int, 'name' => string].
+ */
+function scenario_create_auto(PDO $pdo, string $scope): array
+{
+    $base = date('Y-m-d') . ' auto';
+    $name = $base;
+    $exists = $pdo->prepare('SELECT COUNT(*) FROM scenarios WHERE name = ?');
+    for ($n = 2; $n < 1000; $n++) {
+        $exists->execute([$name]);
+        if ((int) $exists->fetchColumn() === 0) {
+            break;
+        }
+        $name = $base . ' (' . $n . ')';
+    }
+    $now = date('Y-m-d H:i:s');
+    $pdo->prepare(
+        'INSERT INTO scenarios (name, created_at, snapshot, scenario_scope, is_confidential, updated_at, is_auto)
+         VALUES (?, ?, ?, ?, 0, ?, 1)'
+    )->execute([
+        $name,
+        $now,
+        json_encode(scenario_export_live($pdo), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        $scope,
+        $now,
+    ]);
+    return ['id' => (int) $pdo->lastInsertId(), 'name' => $name];
+}
+
+/** Wykonuje $fn z tymczasowo ustawionym ?scenarioId (0 = wersja produkcyjna). */
+function scenario_with_scenario_param(int $scenarioId, callable $fn): mixed
+{
+    $had = array_key_exists('scenarioId', $_GET);
+    $previous = $_GET['scenarioId'] ?? null;
+    if ($scenarioId > 0) {
+        $_GET['scenarioId'] = (string) $scenarioId;
+    } else {
+        unset($_GET['scenarioId']);
+    }
+    try {
+        return $fn();
+    } finally {
+        if ($had) {
+            $_GET['scenarioId'] = $previous;
+        } else {
+            unset($_GET['scenarioId']);
+        }
+    }
+}
+
+/** Scenariusz-porównanie: zwraca wiersz i id strony B (0 = produkcja). */
+function scenario_compare_context(PDO $pdo, int $id): array
+{
+    $auth = require_permission($pdo, 'scenarios.view');
+    if (scenario_hidden($pdo, $auth, $id)) {
+        json_response(404, ['error' => 'Scenariusz nie znaleziony']);
+    }
+    $row = scenario_row($pdo, $id);
+    if (!$row) {
+        json_response(404, ['error' => 'Scenariusz nie znaleziony']);
+    }
+    $mode = (string) ($row['compare_mode'] ?? '');
+    if (!in_array($mode, ['live', 'scenario'], true)) {
+        json_response(400, ['error' => 'Ten scenariusz nie jest porównaniem.']);
+    }
+    $targetId = 0;
+    $targetName = 'Wersja produkcyjna';
+    if ($mode === 'scenario') {
+        $targetId = (int) ($row['compare_scenario_id'] ?? 0);
+        $target = $targetId > 0 ? scenario_row($pdo, $targetId) : null;
+        if (!$target || scenario_hidden($pdo, $auth, $targetId)) {
+            json_response(404, ['error' => 'Scenariusz użyty do porównania został usunięty lub jest niedostępny.']);
+        }
+        $targetName = (string) $target['name'];
+    }
+    return ['row' => $row, 'target_id' => $targetId, 'target_name' => $targetName];
+}
+
+function scenario_compare_meta(array $ctx): array
+{
+    return [
+        'compare_mode' => (string) $ctx['row']['compare_mode'],
+        'compare_scenario_id' => $ctx['target_id'] > 0 ? $ctx['target_id'] : null,
+        'compare_name' => $ctx['target_name'],
+        'scenario_name' => (string) $ctx['row']['name'],
+    ];
+}
+
+/** Kalkulator scenariusza (A) z dołożonym obciążeniem strony B w polach call_off_* (dwa kafelki jak w Call offs). */
+function scenario_compare_calculator(PDO $pdo, int $id): void
+{
+    $ctx = scenario_compare_context($pdo, $id);
+    $a = scenario_with_scenario_param($id, static fn(): array => calculator_payload($pdo));
+    $b = scenario_with_scenario_param($ctx['target_id'], static fn(): array => calculator_payload($pdo));
+    $byMachine = [];
+    foreach ($b['machines'] as $machine) {
+        $byMachine[(int) $machine['machine_id']] = $machine;
+    }
+    foreach ($a['machines'] as &$machine) {
+        $other = $byMachine[(int) $machine['machine_id']] ?? null;
+        foreach ($machine['years'] as $year => &$cell) {
+            $otherCell = $other['years'][$year] ?? null;
+            $load = (int) ($otherCell['load_percent'] ?? 0);
+            $cell['call_off_load_percent'] = $load;
+            $cell['call_off_annual_load_percent'] = $load;
+            $cell['call_off_annual_required_sec_per_week'] = 0;
+            $cell['call_off_annual_availability_sec_per_week'] = 0;
+            $cell['call_off_detail_breakdown'] = $otherCell['detail_breakdown'] ?? [];
+            $cell['call_off_material_breakdown'] = $otherCell['material_breakdown'] ?? [];
+        }
+        unset($cell);
+    }
+    unset($machine);
+    $a['compare'] = scenario_compare_meta($ctx);
+    json_response(200, $a);
+}
+
+/** Rozbicie na miesiące/tygodnie scenariusza (A) z polami call_off_* ze strony B. */
+function scenario_compare_period(PDO $pdo, int $id): void
+{
+    $ctx = scenario_compare_context($pdo, $id);
+    $a = scenario_with_scenario_param($id, static fn(): array => calculator_period_breakdown($pdo));
+    $b = scenario_with_scenario_param($ctx['target_id'], static fn(): array => calculator_period_breakdown($pdo));
+    $byMachine = [];
+    foreach ($b['machines'] as $machine) {
+        $byMachine[(int) $machine['machine_id']] = $machine;
+    }
+    foreach ($a['machines'] as &$machine) {
+        $other = $byMachine[(int) $machine['machine_id']] ?? null;
+        foreach ($machine['months'] as $month => &$cell) {
+            $otherMonth = $other['months'][$month] ?? null;
+            $cell['call_off_load_percent'] = (int) round((float) ($otherMonth['load_percent'] ?? 0));
+            $cell['call_off_detail_breakdown'] = $otherMonth['detail_breakdown'] ?? [];
+            $cell['call_off_material_breakdown'] = $otherMonth['material_breakdown'] ?? [];
+            foreach ($cell['weeks'] as $week => &$weekCell) {
+                $otherWeek = $otherMonth['weeks'][$week] ?? null;
+                $weekCell['call_off_load_percent'] = (int) round((float) ($otherWeek['load_percent'] ?? 0));
+                $weekCell['call_off_detail_breakdown'] = $otherWeek['detail_breakdown'] ?? [];
+                $weekCell['call_off_material_breakdown'] = $otherWeek['material_breakdown'] ?? [];
+            }
+            unset($weekCell);
+        }
+        unset($cell);
+    }
+    unset($machine);
+    $a['compare'] = scenario_compare_meta($ctx);
+    json_response(200, $a);
 }
 
 function scenario_find(array $rows, int $id): int
@@ -1978,6 +2178,12 @@ function handle_scenarios(string $method, string $path): bool
         $rest = $match[2];
         if ($method === 'GET' && $rest === 'deploy-challenge') {
             scenario_deploy_challenge($pdo, $id);
+        }
+        if ($method === 'GET' && $rest === 'compare/calculator') {
+            scenario_compare_calculator($pdo, $id);
+        }
+        if ($method === 'GET' && $rest === 'compare/period-breakdown') {
+            scenario_compare_period($pdo, $id);
         }
         if ($method === 'GET' && $rest === 'addable-projects') {
             scenario_addable($pdo, $id);

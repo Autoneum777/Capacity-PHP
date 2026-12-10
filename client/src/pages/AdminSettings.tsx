@@ -4,6 +4,7 @@ import { api, CAPACITY_DATA_IMPORT_SCHEMA_EXPECTED } from '../api/client';
 import { useI18n } from '../context/I18nContext';
 import { useOcuMode } from '../context/OcuModeContext';
 import ServerStorageBrowser from '../components/admin/ServerStorageBrowser';
+import SonarVolumesImport from '../components/admin/SonarVolumesImport';
 
 export default function AdminSettings() {
   const { t, te } = useI18n();
@@ -85,6 +86,13 @@ export default function AdminSettings() {
   const [machinesConfirm, setMachinesConfirm] = useState('');
   const [machinesDownloading, setMachinesDownloading] = useState(false);
   const [machinesImporting, setMachinesImporting] = useState(false);
+  const [sonarFile, setSonarFile] = useState<File | null>(null);
+  const [sonarFileKey, setSonarFileKey] = useState(0);
+  const [sonarConfirm, setSonarConfirm] = useState('');
+  const [sonarDownloading, setSonarDownloading] = useState(false);
+  const [sonarStatusDialog, setSonarStatusDialog] = useState(false);
+  const [sonarStatuses, setSonarStatuses] = useState<{ active: boolean; inactive: boolean }>({ active: true, inactive: true });
+  const [sonarImporting, setSonarImporting] = useState(false);
   const [dataSchemaDiag, setDataSchemaDiag] = useState<
     | null
     | { ok: true; schemaTag: string; templateFilename: string }
@@ -528,6 +536,55 @@ export default function AdminSettings() {
       .finally(() => setMachinesImporting(false));
   };
 
+  const downloadSonarTemplate = () => {
+    const statuses = (['active', 'inactive'] as const).filter((s) => sonarStatuses[s]);
+    if (statuses.length === 0) return;
+    setSonarStatusDialog(false);
+    setSonarDownloading(true);
+    setError('');
+    setMessage('');
+    api.admin
+      .downloadDesignationsSonarTemplate(statuses)
+      .then(() => setMessage(t('adminSettingsExtra.sonarListDownloaded')))
+      .catch((e: any) => setError(te(e?.message) || t('adminSettingsExtra.sonarListDownloadFailed')))
+      .finally(() => setSonarDownloading(false));
+  };
+
+  const importSonar = () => {
+    if (!sonarFile) {
+      setError(t('adminSettingsExtra.sonarFileRequired'));
+      return;
+    }
+    const phrase = sonarConfirm.trim();
+    if (phrase !== t('adminSettingsExtra.confirmImportSonar')) {
+      setError(t('adminSettingsExtra.sonarImportConfirmRequired'));
+      return;
+    }
+    if (!window.confirm(t('adminSettingsExtra.sonarImportConfirm'))) return;
+    setSonarImporting(true);
+    setError('');
+    setMessage('');
+    api.admin
+      .importDesignationsSonar(sonarFile, phrase)
+      .then((r) => {
+        const parts = [
+          t('adminSettingsExtra.sonarImportDone'),
+          `${t('adminSettingsExtra.machinesUpdated')}: ${r.updated}`,
+          `${t('adminSettingsExtra.sonarUnchanged')}: ${r.unchanged}`,
+        ];
+        if (r.status_changed) parts.push(`${t('adminSettingsExtra.sonarStatusChanged')}: ${r.status_changed}`);
+        if (r.skipped > 0) parts.push(`${t('adminSettingsExtra.machinesSkipped')}: ${r.skipped}`);
+        if (r.errors?.length) parts.push(`${t('adminSettingsExtra.machinesImportErrors')}: ${r.errors.slice(0, 5).join('; ')}${r.errors.length > 5 ? '…' : ''}`);
+        if (r.backup_file) parts.push(t('adminSettingsExtra.backupFileNote', { file: r.backup_file }));
+        setMessage(parts.join(' '));
+        setSonarFile(null);
+        setSonarFileKey((k) => k + 1);
+        setSonarConfirm('');
+      })
+      .catch((e: any) => setError(te(e?.message) || t('adminSettingsExtra.sonarImportFailed')))
+      .finally(() => setSonarImporting(false));
+  };
+
   const clearDatabase = () => {
     const expectedClear = t('adminSettingsExtra.confirmClearDb');
     const phrase = clearConfirm.trim();
@@ -868,6 +925,109 @@ export default function AdminSettings() {
         </div>
       </div>
 
+      <div
+        style={{
+          background: 'white',
+          borderRadius: 8,
+          padding: '1rem',
+          boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
+          maxWidth: 760,
+          marginBottom: '1rem',
+        }}
+      >
+        <h3 style={{ margin: '0 0 10px' }}>{t('adminSettingsExtra.sonarImportTitle')}</h3>
+        <p style={{ margin: '0 0 12px', fontSize: 14, color: '#555', lineHeight: 1.5 }}>
+          {t('adminSettingsExtra.sonarImportIntro')}
+        </p>
+        <label style={{ display: 'block', marginBottom: 10, fontSize: 14 }}>
+          {t('adminSettingsExtra.xlsxFile')}{' '}
+          <input
+            key={sonarFileKey}
+            type="file"
+            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            onChange={(e) => setSonarFile(e.target.files?.[0] ?? null)}
+            style={{ marginLeft: 8 }}
+          />
+        </label>
+        <label style={{ display: 'block', marginBottom: 12, fontSize: 14 }}>
+          {t('adminSettingsExtra.machinesImportConfirmLabel')}{' '}
+          <code style={{ background: '#f5f5f5', padding: '2px 6px', borderRadius: 4 }}>
+            {t('adminSettingsExtra.confirmImportSonar')}
+          </code>
+          <input
+            type="text"
+            value={sonarConfirm}
+            onChange={(e) => setSonarConfirm(e.target.value)}
+            style={{ display: 'block', marginTop: 6, width: '100%', maxWidth: 280, padding: 6 }}
+            autoComplete="off"
+          />
+        </label>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          <button
+            type="button"
+            onClick={() => setSonarStatusDialog(true)}
+            disabled={sonarDownloading}
+            style={{ padding: '0.5rem 1rem', background: '#2e7d32', color: 'white', border: 'none', borderRadius: 4 }}
+          >
+            {sonarDownloading ? t('adminSettingsExtra.downloading') : t('adminSettingsExtra.downloadSonarList')}
+          </button>
+          <button
+            type="button"
+            onClick={importSonar}
+            disabled={sonarImporting}
+            style={{ padding: '0.5rem 1rem', background: '#1565c0', color: 'white', border: 'none', borderRadius: 4 }}
+          >
+            {sonarImporting ? t('adminSettingsExtra.importing') : t('adminSettingsExtra.uploadSonarList')}
+          </button>
+        </div>
+      </div>
+
+      {sonarStatusDialog && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setSonarStatusDialog(false);
+          }}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 110, padding: 16 }}
+        >
+          <div onMouseDown={(e) => e.stopPropagation()} style={{ background: 'white', padding: '1.25rem 1.5rem', borderRadius: 8, width: '100%', maxWidth: 420 }}>
+            <h3 style={{ marginTop: 0 }}>{t('adminSettingsExtra.sonarStatusDialogTitle')}</h3>
+            <p style={{ color: '#555', fontSize: 14, marginTop: 0 }}>{t('adminSettingsExtra.sonarStatusDialogHint')}</p>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={sonarStatuses.active}
+                onChange={(e) => setSonarStatuses((s) => ({ ...s, active: e.target.checked }))}
+              />
+              {t('designations.statusActive')}
+            </label>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 16, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={sonarStatuses.inactive}
+                onChange={(e) => setSonarStatuses((s) => ({ ...s, inactive: e.target.checked }))}
+              />
+              {t('designations.statusInactive')}
+            </label>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button type="button" onClick={() => setSonarStatusDialog(false)} style={{ padding: '0.5rem 1rem', background: '#9e9e9e', color: 'white', border: 'none', borderRadius: 4 }}>
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={downloadSonarTemplate}
+                disabled={!sonarStatuses.active && !sonarStatuses.inactive}
+                style={{ padding: '0.5rem 1rem', background: '#2e7d32', color: 'white', border: 'none', borderRadius: 4 }}
+              >
+                {t('adminSettingsExtra.downloadSonarList')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <SonarVolumesImport />
       <div
         style={{
           background: 'white',

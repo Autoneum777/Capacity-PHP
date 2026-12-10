@@ -144,6 +144,30 @@ function calloff_merge_material_buckets(array &$target, array $source): void
  */
 function calloff_machine_month_loads(PDO $pdo, int $year, int $month, array $monthly, array $statuses, array $types, ?array $onlyIds, array $baseline, string $mode): array
 {
+    // Call offs: detale „nieaktywne” też obciążają maszyny — wolumeny pochodzą z załadowanego pliku.
+    $previous = calc_inactive_details_included();
+    calc_inactive_details_included(true);
+    try {
+        return calloff_machine_month_loads_inner($pdo, $year, $month, $monthly, $statuses, $types, $onlyIds, $baseline, $mode);
+    } finally {
+        calc_inactive_details_included($previous);
+    }
+}
+
+/** baseline_bundle z uwzględnieniem nieaktywnych detali (tylko Call offs). */
+function calloff_baseline_bundle(PDO $pdo): array
+{
+    $previous = calc_inactive_details_included();
+    calc_inactive_details_included(true);
+    try {
+        return baseline_bundle($pdo);
+    } finally {
+        calc_inactive_details_included($previous);
+    }
+}
+
+function calloff_machine_month_loads_inner(PDO $pdo, int $year, int $month, array $monthly, array $statuses, array $types, ?array $onlyIds, array $baseline, string $mode): array
+{
     $machines = calculator_filtered_machines($pdo, $statuses, $types, $onlyIds);
     if ($machines === []) {
         return [];
@@ -245,7 +269,7 @@ function calloff_machine_month_loads(PDO $pdo, int $year, int $month, array $mon
 function calloff_year_loads(PDO $pdo, int $id, int $yearFrom, int $yearTo, array $statuses, array $types, ?array $onlyIds): array
 {
     $monthly = calloff_monthly($pdo, $id, $yearFrom, $yearTo);
-    $baseline = baseline_bundle($pdo);
+    $baseline = calloff_baseline_bundle($pdo);
     $mode = reference_mode($pdo);
     $byYear = [];
     $materialBreakdownByYear = [];
@@ -411,7 +435,7 @@ function calloff_period(PDO $pdo, int $id): void
     $types = calc_csv_list('types') ?: calc_csv_list('type');
     $statuses = calculator_statuses();
     $onlyIds = calculator_scope_ids($source);
-    $baseline = baseline_bundle($source);
+    $baseline = calloff_baseline_bundle($source);
     $mode = reference_mode($source);
     $byMonth = [];
     $materialBreakdownByMonth = [];
@@ -480,7 +504,7 @@ function calloff_breakdown(PDO $pdo, array $machines, int $year, ?int $month): a
     $types = calc_csv_list('types') ?: calc_csv_list('type');
     $statuses = calculator_statuses();
     $onlyIds = array_map('intval', array_keys($machines));
-    $baseline = baseline_bundle($pdo);
+    $baseline = calloff_baseline_bundle($pdo);
     $mode = reference_mode($pdo);
     $sum = 0;
     $count = 0;

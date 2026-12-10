@@ -351,6 +351,7 @@ function bundle_import_workbook(PDO $pdo, array $sheets, array $only, int $scena
                 continue;
             }
             $dbCols = array_flip(bundle_columns($pdo, $table));
+            $columnMeta = bundle_column_meta($pdo, $table);
             $first = null;
             foreach ($rows as $candidate) {
                 if (is_array($candidate)) {
@@ -386,7 +387,9 @@ function bundle_import_workbook(PDO $pdo, array $sheets, array $only, int $scena
                     if ($value !== null) {
                         $empty = false;
                     }
-                    $values[] = $value;
+                    // Pusta komórka z Excela to NULL. Kolumny NOT NULL (np. badge_label = '')
+                    // dostają wartość domyślną, inaczej cała paczka kończy się błędem 19.
+                    $values[] = bundle_notnull_value($columnMeta[$column] ?? null, $value);
                 }
                 if ($empty) {
                     continue;
@@ -471,6 +474,58 @@ function bundle_columns(PDO $pdo, string $table): array
         $cols[] = (string) $row['name'];
     }
     return $cols;
+}
+
+/** @return array<string, array{notnull:bool, pk:bool, type:string, has_default:bool, default:string|int|float|null}> */
+function bundle_column_meta(PDO $pdo, string $table): array
+{
+    $meta = [];
+    foreach ($pdo->query('PRAGMA table_info(' . bundle_ident($table) . ')') as $row) {
+        $meta[(string) $row['name']] = [
+            'notnull' => (int) $row['notnull'] === 1,
+            'pk' => (int) $row['pk'] > 0,
+            'type' => strtoupper((string) $row['type']),
+            'has_default' => $row['dflt_value'] !== null,
+            'default' => bundle_parse_default($row['dflt_value'] ?? null),
+        ];
+    }
+    return $meta;
+}
+
+function bundle_parse_default(mixed $raw): string|int|float|null
+{
+    if ($raw === null) {
+        return null;
+    }
+    $text = trim((string) $raw);
+    if (strcasecmp($text, 'NULL') === 0) {
+        return null;
+    }
+    if (preg_match("/^'(.*)'$/s", $text, $match) === 1) {
+        return str_replace("''", "'", $match[1]);
+    }
+    if (preg_match('/^-?\d+$/', $text) === 1) {
+        return (int) $text;
+    }
+    if (preg_match('/^-?\d+\.\d+$/', $text) === 1) {
+        return (float) $text;
+    }
+    return $text;
+}
+
+function bundle_notnull_value(?array $meta, string|int|float|null $value): string|int|float|null
+{
+    if ($value !== null || $meta === null || !$meta['notnull'] || $meta['pk']) {
+        return $value;
+    }
+    if ($meta['has_default']) {
+        return $meta['default'];
+    }
+    $type = $meta['type'];
+    if (str_contains($type, 'INT') || str_contains($type, 'REAL') || str_contains($type, 'FLOA') || str_contains($type, 'DOUB') || str_contains($type, 'NUM')) {
+        return 0;
+    }
+    return '';
 }
 
 function bundle_duplicate_machines(array $rows): array

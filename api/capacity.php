@@ -800,6 +800,7 @@ function calculator_client_rfq_machine_ids(PDO $pdo, array $clientNamesUpper): a
          JOIN projects p ON p.id = o.project_id
          WHERE LOWER(p.status) <> \'active\'
            AND COALESCE(o.is_active, 1) = 1
+           AND COALESCE((SELECT dd.status FROM parts pp JOIN part_designations dd ON dd.id = pp.designation_id WHERE pp.id = o.part_id), \'active\') = \'active\'
            AND o.id IN (' . $opPh . ')
            AND UPPER(TRIM(p.client)) IN (' . $clientPh . ')'
     );
@@ -822,7 +823,7 @@ function calculator_rfq_operations(PDO $pdo): array
          JOIN projects p ON p.id = o.project_id
          JOIN parts pt ON pt.id = o.part_id
          LEFT JOIN part_designations pd ON pd.id = pt.designation_id
-         WHERE LOWER(p.status) <> \'active\' AND COALESCE(o.is_active, 1) = 1 AND o.id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')'
+         WHERE LOWER(p.status) <> \'active\' AND COALESCE(o.is_active, 1) = 1 AND ' . calc_detail_active_sql() . ' AND o.id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')'
     );
     $stmt->execute($ids);
     $ops = [];
@@ -900,7 +901,7 @@ function calculator_machines(PDO $pdo, int $yearFrom, int $yearTo, array $status
          JOIN projects p ON p.id = o.project_id
          JOIN parts pt ON pt.id = o.part_id
          LEFT JOIN part_designations pd ON pd.id = pt.designation_id
-         WHERE p.status = 'active' AND COALESCE(o.is_active, 1) = 1"
+         WHERE p.status = 'active' AND COALESCE(o.is_active, 1) = 1 AND COALESCE(pd.status, 'active') = 'active'"
     ) as $op) {
         $op['operation_id'] = (int) $op['operation_id'];
         $op['project_id'] = (int) $op['project_id'];
@@ -1128,7 +1129,7 @@ function calculator_machine_ids(PDO $pdo): ?array
             'SELECT DISTINCT o.machine_id
              FROM operations o
              JOIN projects p ON p.id = o.project_id
-             WHERE p.status = \'active\' AND COALESCE(o.is_active, 1) = 1 AND UPPER(TRIM(p.client)) IN (' . implode(',', array_fill(0, count($names), '?')) . ')'
+             WHERE p.status = \'active\' AND COALESCE(o.is_active, 1) = 1 AND COALESCE((SELECT dd.status FROM parts pp JOIN part_designations dd ON dd.id = pp.designation_id WHERE pp.id = o.part_id), \'active\') = \'active\' AND UPPER(TRIM(p.client)) IN (' . implode(',', array_fill(0, count($names), '?')) . ')'
         );
         $stmt->execute($names);
         $ids = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
@@ -1401,6 +1402,24 @@ function calc_month_from_weeks(array $weeks, float $workWeeks): array
     ];
 }
 
+/**
+ * Czy liczyć też detale o statusie „nieaktywny” (tylko w obliczeniach Call offs, gdzie wolumeny pochodzą z pliku).
+ */
+function calc_inactive_details_included(?bool $set = null): bool
+{
+    static $included = false;
+    if ($set !== null) {
+        $included = $set;
+    }
+    return $included;
+}
+
+/** Warunek SQL „detal aktywny” (alias part_designations) — pomijany w trybie Call offs. */
+function calc_detail_active_sql(string $alias = 'pd'): string
+{
+    return calc_inactive_details_included() ? '1 = 1' : "COALESCE({$alias}.status, 'active') = 'active'";
+}
+
 function calculator_operations(PDO $pdo, ?array $machineIds): array
 {
     $sql = "SELECT o.id AS operation_id, o.project_id, o.part_id, o.machine_id, o.cycle_time_seconds, o.volume_value, o.volume_unit,
@@ -1411,7 +1430,7 @@ function calculator_operations(PDO $pdo, ?array $machineIds): array
             JOIN projects p ON p.id = o.project_id
             JOIN parts pt ON pt.id = o.part_id
             LEFT JOIN part_designations pd ON pd.id = pt.designation_id
-            WHERE p.status = 'active' AND COALESCE(o.is_active, 1) = 1";
+            WHERE p.status = 'active' AND COALESCE(o.is_active, 1) = 1 AND " . calc_detail_active_sql();
     $params = [];
     if ($machineIds !== null) {
         if ($machineIds === []) {

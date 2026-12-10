@@ -240,6 +240,166 @@ export type ScenarioAllocationReportRow = {
   volumeUnit: string;
 };
 
+export type AdminReportDef = {
+  id: string;
+  group: string;
+  group_label: string;
+  title: string;
+  description: string;
+  columns: string[];
+  uses: string[];
+};
+
+export type AdminReportsCatalog = {
+  reports: AdminReportDef[];
+  groups: { id: string; label: string }[];
+  project_statuses: { code: string; name: string }[];
+  machine_statuses: string[];
+};
+
+export type AdminReportsDownloadRequest = {
+  ids: string[];
+  project_statuses: string[];
+  machine_statuses: string[];
+  mode: 'workbook' | 'zip';
+};
+
+export type SonarVolumesConfig = {
+  sheet: string;
+  header_row: number;
+  code_column: string;
+  year_column: string;
+  volume_column: string;
+  status_column: string;
+  name_column: string;
+  part_no_column: string;
+  sap_column: string;
+  statuses: string[];
+  project_statuses: string[];
+};
+
+export type SonarVolumesConfigResponse = {
+  config: SonarVolumesConfig;
+  confirm_phrase: string;
+  confirm_phrase_en: string;
+};
+
+export type SonarMultiProjectDetail = {
+  designation_id: number;
+  label: string;
+  sap: string;
+  alias: string;
+  free_text: string;
+  codes: string;
+  parts: {
+    part_id: number;
+    project_id: number;
+    project: string;
+    project_status: string;
+    side: string;
+    eop_text: string;
+    selected_years: number;
+    year_options: { year: number; before: number | null; after: number; selected: boolean }[];
+  }[];
+};
+
+export type SonarProjectUpdate = {
+  project_id: number;
+  project: string;
+  old_eop: string;
+  new_eop: string;
+};
+
+export type SonarSavedReport = {
+  id: number;
+  kind: 'diff' | 'mismatch' | 'multi_project' | 'load_diff';
+  filename: string;
+  label: string;
+  size_bytes: number;
+};
+
+export type SonarImportReportRow = {
+  id: number;
+  batch: string;
+  kind: string;
+  kind_label: string;
+  description: string;
+  original_filename: string;
+  size_bytes: number;
+  created_at: string;
+  created_by: string | null;
+  auto_scenario_id: number | null;
+  file_exists: boolean;
+};
+
+export type SonarVolumesRunResult = {
+  ok: boolean;
+  project_updates: SonarProjectUpdate[];
+  diff_report_file?: string | null;
+  auto_scenario?: { id: number; name: string };
+  saved_reports?: SonarSavedReport[];
+  report_errors?: string[];
+  dry_run: boolean;
+  parts_updated?: number;
+  backup_file?: string | null;
+  backup_at?: string | null;
+  file: {
+    sheet: string;
+    header_row: number;
+    rows_total: number;
+    rows_used: number;
+    rows_invalid: number;
+    rows_filtered_status: number;
+    invalid_examples: string[];
+    codes: number;
+    code_year_pairs: number;
+    pairs_with_many_rows: number;
+    max_rows_per_pair: number;
+    years: Record<string, number>;
+    statuses: Record<string, number>;
+  };
+  summary: {
+    designations_with_sonar: number;
+    designations_matched: number;
+    designations_partial: number;
+    designations_no_data: number;
+    designations_without_parts: number;
+    designations_missing_share: number;
+    parts_to_update: number;
+    parts_skipped_project_status: number;
+    rows_to_delete: number;
+    rows_to_insert: number;
+    file_codes: number;
+    file_codes_assigned: number;
+    file_codes_unassigned: number;
+    file_codes_all: number;
+    multi_project_unselected: number;
+    designations_without_code: number;
+    db_unmatched: number;
+    db_unmatched_reasons: Record<string, number>;
+    multi_project_designations: number;
+    parts_skipped_no_years: number;
+    current_year: number;
+    eop_extended_projects: number;
+    parts_changed: number;
+    parts_zeroed: number;
+    years_before_sop: number;
+  };
+  year_totals: Record<string, number>;
+  no_data: { designation_id: number; label: string; codes: string[] }[];
+  partial: { designation_id: number; label: string; missing_codes: string[] }[];
+  without_parts: { designation_id: number; label: string }[];
+  missing_share: { designation_id: number; label: string }[];
+  multi_project: SonarMultiProjectDetail[];
+  skipped_parts: { label: string; project: string; project_status: string }[];
+  samples: {
+    label: string;
+    slots: { code: string; share: number | null; found: boolean }[];
+    years: Record<string, number>;
+    projects: string[];
+  }[];
+};
+
 export const api = {
   auth: {
     login: (body: { login: string; password: string }) =>
@@ -386,6 +546,27 @@ export const api = {
       }>('/admin/backup-now', { method: 'POST' }),
     pickBackupDirectory: () => request<{ chosen: boolean; path: string }>('/admin/pick-backup-directory', { method: 'POST' }),
     pickAttachmentsDirectory: () => request<{ chosen: boolean; path: string }>('/admin/pick-attachments-directory', { method: 'POST' }),
+    listSonarImportReports: () => request<{ reports: SonarImportReportRow[] }>('/admin/sonar-import-reports'),
+    deleteSonarImportReport: (id: number) => request<void>(`/admin/sonar-import-reports/${id}`, { method: 'DELETE' }),
+    downloadSonarImportReport: async (id: number, filename: string) => {
+      let res: Response;
+      try {
+        res = await fetch(`${BASE}/admin/sonar-import-reports/${id}/download`, { cache: 'no-store' });
+      } catch (e) {
+        throw mapFetchFailure(e);
+      }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw friendlyHttpError(res, (data as { error?: string }).error);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    },
     listAttachments: () =>
       request<{
         storage_configured: boolean;
@@ -799,6 +980,210 @@ export const api = {
         backup_at?: string;
       };
     },
+    downloadDesignationsSonarTemplate: async (statuses: ('active' | 'inactive')[] = ['active', 'inactive']) => {
+      let res: Response;
+      try {
+        res = await fetch(
+          `${BASE}/admin/designations-sonar-template.xlsx${toQuery({ t: Date.now(), locale: apiLocale(), statuses: statuses.join(',') })}`,
+          { cache: 'no-store' },
+        );
+      } catch (e) {
+        throw mapFetchFailure(e);
+      }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw friendlyHttpError(res, (data as { error?: string }).error);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'detale_sonar.xlsx';
+      a.click();
+      URL.revokeObjectURL(url);
+    },
+    importDesignationsSonar: async (file: File, confirm: string) => {
+      const fd = new FormData();
+      fd.append('confirm', confirm);
+      fd.append('file', file);
+      let res: Response;
+      try {
+        res = await fetch(`${BASE}/admin/designations-sonar-import`, { method: 'POST', body: fd });
+      } catch (e) {
+        throw mapFetchFailure(e);
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw friendlyHttpError(res, (data as { error?: string }).error);
+      return data as {
+        ok: boolean;
+        updated: number;
+        unchanged: number;
+        skipped: number;
+        status_changed?: number;
+        errors: string[];
+        backup_file?: string;
+        backup_at?: string;
+      };
+    },
+    reports: {
+      getCatalog: () => request<AdminReportsCatalog>('/admin/reports'),
+      download: async (body: AdminReportsDownloadRequest) => {
+        let res: Response;
+        try {
+          res = await fetch(`${BASE}/admin/reports/download`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+        } catch (e) {
+          throw mapFetchFailure(e);
+        }
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw friendlyHttpError(res, (data as { error?: string }).error);
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = body.mode === 'zip' ? 'capacity_raporty.zip' : 'capacity_raporty.xlsx';
+        a.click();
+        URL.revokeObjectURL(url);
+      },
+    },
+    sonarVolumes: {
+      getConfig: () => request<SonarVolumesConfigResponse>('/admin/sonar-volumes-config'),
+      saveConfig: (config: SonarVolumesConfig) =>
+        request<SonarVolumesConfigResponse>('/admin/sonar-volumes-config', {
+          method: 'POST',
+          body: JSON.stringify({ ...config, statuses: [] }),
+        }),
+      downloadMultiProjectList: async () => {
+        let res: Response;
+        try {
+          res = await fetch(`${BASE}/admin/designations-multi-project.xlsx${toQuery({ t: Date.now() })}`, { cache: 'no-store' });
+        } catch (e) {
+          throw mapFetchFailure(e);
+        }
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw friendlyHttpError(res, (data as { error?: string }).error);
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'referencje_w_wielu_projektach.xlsx';
+        a.click();
+        URL.revokeObjectURL(url);
+      },
+      downloadReport: async (file: File, config: SonarVolumesConfig) => {
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('config', JSON.stringify(config));
+        let res: Response;
+        try {
+          res = await fetch(`${BASE}/admin/sonar-volumes-report`, { method: 'POST', body: fd });
+        } catch (e) {
+          throw mapFetchFailure(e);
+        }
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw friendlyHttpError(res, (data as { error?: string }).error);
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'sonar_raport_niedopasowan.xlsx';
+        a.click();
+        URL.revokeObjectURL(url);
+      },
+      downloadDiffPreview: async (file: File, config: SonarVolumesConfig, partSelection: Record<number, number[]>) => {
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('config', JSON.stringify(config));
+        fd.append('part_selection', JSON.stringify(partSelection));
+        fd.append('dry_run', '1');
+        fd.append('diff_xlsx', '1');
+        let res: Response;
+        try {
+          res = await fetch(`${BASE}/admin/sonar-volumes-import`, { method: 'POST', body: fd });
+        } catch (e) {
+          throw mapFetchFailure(e);
+        }
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw friendlyHttpError(res, (data as { error?: string }).error);
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'sonar_raport_roznic.xlsx';
+        a.click();
+        URL.revokeObjectURL(url);
+      },
+      downloadSavedDiffReport: async (name: string) => {
+        let res: Response;
+        try {
+          res = await fetch(`${BASE}/admin/sonar-volumes-diff-report${toQuery({ file: name })}`, { cache: 'no-store' });
+        } catch (e) {
+          throw mapFetchFailure(e);
+        }
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw friendlyHttpError(res, (data as { error?: string }).error);
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = name;
+        a.click();
+        URL.revokeObjectURL(url);
+      },
+      scan: async (file: File, config: SonarVolumesConfig) => {
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('config', JSON.stringify(config));
+        fd.append('scan_only', '1');
+        let res: Response;
+        try {
+          res = await fetch(`${BASE}/admin/sonar-volumes-import`, { method: 'POST', body: fd });
+        } catch (e) {
+          throw mapFetchFailure(e);
+        }
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw friendlyHttpError(res, (data as { error?: string }).error);
+        return data as { ok: boolean; file: SonarVolumesRunResult['file'] & { columns?: { status: unknown } } };
+      },
+      run: async (
+        file: File,
+        opts: {
+          config: SonarVolumesConfig;
+          dryRun: boolean;
+          confirm?: string;
+          partSelection?: Record<number, number[]>;
+        },
+      ) => {
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('config', JSON.stringify(opts.config));
+        fd.append('part_selection', JSON.stringify(opts.partSelection ?? {}));
+        if (opts.dryRun) fd.append('dry_run', '1');
+        else fd.append('confirm', opts.confirm ?? '');
+        let res: Response;
+        try {
+          res = await fetch(`${BASE}/admin/sonar-volumes-import`, { method: 'POST', body: fd });
+        } catch (e) {
+          throw mapFetchFailure(e);
+        }
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw friendlyHttpError(res, (data as { error?: string }).error);
+        return data as SonarVolumesRunResult;
+      },
+    },
     floorLayout: {
       listVersions: () => request<FloorLayoutCatalog>('/admin/floor-layout/versions'),
       get: (params?: { versionId?: string }) => {
@@ -992,12 +1377,16 @@ export const api = {
             sap_number?: string | null;
             alias?: string | null;
             free_text?: string | null;
+            status?: 'active' | 'inactive';
             slot_number?: string | null;
+            sonar_part_code?: string | null;
+            sonar_volume_share?: number | null;
+            sonar?: { code: string; share: number | null }[];
             projects?: { id: number; name: string }[];
             machine_lines?: string[];
           }[]
         >('/settings/designations'),
-      create: (body: { sap_number?: string; alias?: string; free_text?: string; slot_number?: string; designation?: string }) =>
+      create: (body: { sap_number?: string; alias?: string; free_text?: string; slot_number?: string; designation?: string; sonar_part_code?: string | null; sonar_volume_share?: number | string | null; sonar?: { code: string; share: string | number | null }[] }) =>
         request<{
           id: number;
           designation?: string;
@@ -1005,10 +1394,13 @@ export const api = {
           alias?: string | null;
           free_text?: string | null;
           slot_number?: string | null;
+          sonar_part_code?: string | null;
+          sonar_volume_share?: number | null;
+          sonar?: { code: string; share: number | null }[];
           projects?: { id: number; name: string }[];
           machine_lines?: string[];
         }>('/settings/designations', { method: 'POST', body: JSON.stringify(body) }),
-      update: (id: number, body: { sap_number?: string; alias?: string; free_text?: string; slot_number?: string; designation?: string }) =>
+      update: (id: number, body: { status?: 'active' | 'inactive'; sap_number?: string; alias?: string; free_text?: string; slot_number?: string; designation?: string; sonar_part_code?: string | null; sonar_volume_share?: number | string | null; sonar?: { code: string; share: string | number | null }[] }) =>
         request<{
           id: number;
           designation?: string;
@@ -1016,37 +1408,54 @@ export const api = {
           alias?: string | null;
           free_text?: string | null;
           slot_number?: string | null;
+          sonar_part_code?: string | null;
+          sonar_volume_share?: number | null;
+          sonar?: { code: string; share: number | null }[];
           projects?: { id: number; name: string }[];
           machine_lines?: string[];
         }>(`/settings/designations/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
       delete: (id: number) => request<void>(`/settings/designations/${id}`, { method: 'DELETE' }),
-      relatedOperations: (id: number) =>
+      deletePreview: (id: number) =>
         request<{
+          projects: {
+            part_id: number;
+            project_id: number;
+            client: string;
+            name: string;
+            volume_mode: string;
+            volume_share_percent: number | null;
+            default_volume_value: number | null;
+            default_volume_unit: string | null;
+            volumes: { year: number; volume_value: number; volume_unit: string }[];
+            contract_volume_mode: string;
+            contract_volume_share_percent: number | null;
+            contract_default_volume_value: number | null;
+            contract_default_volume_unit: string | null;
+            contract_volumes: { year: number; volume_value: number; volume_unit: string }[];
+          }[];
           operations: {
             id: number;
             project_id: number;
             project_client: string;
             project_name: string;
-            machine_id: number;
             machine_internal: string | number | null;
             phase_name: string;
-            cycle_time_seconds: number;
+            volume_value: number;
+            volume_unit: string;
             is_set: number;
             has_children: number;
-            label: string;
-            detail_label: string;
+            volumes: { year: number; volume_value: number; volume_unit: string }[];
           }[];
-        }>(`/settings/designations/${id}/related-operations`),
-      deleteCascade: (id: number, operation_ids: number[]) =>
-        request<{
-          operations_deleted: number;
-          designation_deleted: boolean;
-          operations_remaining: number;
-          errors: string[];
-        }>(`/settings/designations/${id}/delete-cascade`, {
-          method: 'POST',
-          body: JSON.stringify({ operation_ids }),
-        }),
+          sets: {
+            operation_id: number;
+            project_client: string;
+            project_name: string;
+            machine_internal: string | number | null;
+            phase_name: string;
+          }[];
+        }>(`/settings/designations/${id}/delete-preview`),
+      deleteWithLinks: (id: number) =>
+        request<void>(`/settings/designations/${id}/delete-with-links`, { method: 'POST', body: '{}' }),
     },
     projectStatuses: {
       list: () => request<ProjectStatusRow[]>('/settings/project-statuses'),
@@ -1749,8 +2158,42 @@ export const api = {
           updated_at?: string | null;
           archived_at?: string | null;
           is_confidential?: boolean | number;
+          compare_mode?: 'live' | 'scenario' | null;
+          compare_scenario_id?: number | null;
+          compare_scenario_name?: string | null;
+          is_auto?: number;
         }[]
       >(`/scenarios${params?.archived ? '?archived=1' : ''}`),
+    compareCalculator: (id: number, params?: Record<string, string | number | boolean | undefined | null>) =>
+      request<{
+        yearFrom: number;
+        yearTo: number;
+        scenarioId: number | null;
+        machines: any[];
+        compare: { compare_mode: 'live' | 'scenario'; compare_scenario_id: number | null; compare_name: string; scenario_name: string };
+      }>(`/scenarios/${id}/compare/calculator${toQuery(params ?? {})}`),
+    comparePeriodBreakdown: (
+      id: number,
+      params: { year: number; machineIds: string } & Record<string, string | number | boolean | undefined | null>
+    ) =>
+      request<{
+        year: number;
+        machines: {
+          machine_id: number;
+          has_sop?: boolean;
+          has_eop?: boolean;
+          months: Record<
+            number,
+            {
+              load_percent: number;
+              call_off_load_percent: number;
+              weeks: Record<number, { load_percent: number; call_off_load_percent: number }>;
+              has_sop?: boolean;
+              has_eop?: boolean;
+            }
+          >;
+        }[];
+      }>(`/scenarios/${id}/compare/period-breakdown${toQuery(params)}`),
     get: (id: number) =>
       request<{
         id: number;
@@ -1762,6 +2205,10 @@ export const api = {
         source_call_off_comparison_id?: number | null;
         archived_at?: string | null;
         is_confidential?: boolean | number;
+        compare_mode?: 'live' | 'scenario' | null;
+        compare_scenario_id?: number | null;
+        compare_scenario_name?: string | null;
+        is_auto?: number;
         snapshot: any;
       }>(`/scenarios/${id}`),
     create: (body: {
@@ -1769,6 +2216,8 @@ export const api = {
       scenario_scope: string;
       sourceScenarioId?: number | null;
       sourceCallOffComparisonId?: number | null;
+      compareMode?: 'live' | 'scenario' | null;
+      compareScenarioId?: number | null;
       confidential?: boolean;
     }) =>
       request<{

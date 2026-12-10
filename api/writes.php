@@ -585,6 +585,154 @@ function write_designation_text(mixed $value): ?string
     return $text;
 }
 
+/** SONAR part code detalu (puste = brak). */
+function write_designation_sonar_code(mixed $value): ?string
+{
+    $text = trim((string) ($value ?? ''));
+    if ($text === '') {
+        return null;
+    }
+    return function_exists('mb_substr') ? mb_substr($text, 0, 100) : substr($text, 0, 100);
+}
+
+/**
+ * Udział wolumenu SONAR w %. Zwraca [wartość|null, czy_poprawne]; puste pole = [null, true].
+ * Akceptuje liczby oraz tekst z przecinkiem lub znakiem % (np. „12,5” albo „12.5%”).
+ */
+function write_designation_sonar_share(mixed $value): array
+{
+    if ($value === null) {
+        return [null, true];
+    }
+    if (is_int($value) || is_float($value)) {
+        $number = (float) $value;
+    } else {
+        $text = str_replace(['%', ' ', "\u{00A0}"], '', trim((string) $value));
+        if ($text === '') {
+            return [null, true];
+        }
+        $text = str_replace(',', '.', $text);
+        if (!is_numeric($text)) {
+            return [null, false];
+        }
+        $number = (float) $text;
+    }
+    if (!is_finite($number) || $number < 0) {
+        return [null, false];
+    }
+    return [round($number, 4), true];
+}
+
+/** Kolumny czterech par SONAR (numer + udział). Slot 1 bez sufiksu. */
+function write_designation_sonar_columns(): array
+{
+    return [
+        ['sonar_part_code', 'sonar_volume_share'],
+        ['sonar_part_code_2', 'sonar_volume_share_2'],
+        ['sonar_part_code_3', 'sonar_volume_share_3'],
+        ['sonar_part_code_4', 'sonar_volume_share_4'],
+    ];
+}
+
+/** @return list<array{0:?string,1:?float}> */
+function write_designation_sonar_existing_slots(?array $existing): array
+{
+    $slots = [];
+    foreach (write_designation_sonar_columns() as [$codeCol, $shareCol]) {
+        $code = write_designation_sonar_code($existing[$codeCol] ?? null);
+        $share = isset($existing[$shareCol]) && $existing[$shareCol] !== null ? (float) $existing[$shareCol] : null;
+        $slots[] = [$code, $share];
+    }
+    return $slots;
+}
+
+/**
+ * Zwraca [4 sloty [kod, udział], błąd|null].
+ * Klucz sonar w body zastępuje całą listę. Bez niego aktualizowany jest tylko pierwszy slot
+ * (stare pola sonar_part_code / sonar_volume_share), a pozostałe zostają.
+ *
+ * @return array{0: list<array{0:?string,1:?float}>|null, 1: ?string}
+ */
+function write_designation_sonar_slots(array $body, ?array $existing): array
+{
+    if (array_key_exists('sonar', $body)) {
+        $raw = $body['sonar'];
+        if (!is_array($raw)) {
+            return [null, 'Niepoprawna lista numerów SONAR.'];
+        }
+        $slots = [];
+        $seen = [];
+        foreach ($raw as $item) {
+            if (!is_array($item)) {
+                return [null, 'Niepoprawna lista numerów SONAR.'];
+            }
+            $code = write_designation_sonar_code($item['code'] ?? $item['sonar_part_code'] ?? null);
+            [$share, $ok] = write_designation_sonar_share($item['share'] ?? $item['sonar_volume_share'] ?? null);
+            if (!$ok) {
+                return [null, 'Udział wolumenu SONAR musi być liczbą nie mniejszą niż 0.'];
+            }
+            if ($code === null && $share === null) {
+                continue;
+            }
+            if ($code === null) {
+                return [null, 'Udział wolumenu SONAR wymaga numeru SONAR.'];
+            }
+            if ($share === null) {
+                return [null, 'Po wpisaniu numeru SONAR udział wolumenu jest wymagany.'];
+            }
+            $key = function_exists('mb_strtolower') ? mb_strtolower($code) : strtolower($code);
+            if (isset($seen[$key])) {
+                return [null, 'Numery SONAR na jednym detalu muszą być różne.'];
+            }
+            $seen[$key] = true;
+            $slots[] = [$code, $share];
+            if (count($slots) > 4) {
+                return [null, 'Jedna referencja może mieć najwyżej 4 numery SONAR.'];
+            }
+        }
+        while (count($slots) < 4) {
+            $slots[] = [null, null];
+        }
+        return [$slots, null];
+    }
+
+    $slots = write_designation_sonar_existing_slots($existing);
+    if (!array_key_exists('sonar_part_code', $body) && !array_key_exists('sonar_volume_share', $body)) {
+        return [$slots, null];
+    }
+    $code = array_key_exists('sonar_part_code', $body)
+        ? write_designation_sonar_code($body['sonar_part_code'])
+        : $slots[0][0];
+    if (array_key_exists('sonar_volume_share', $body)) {
+        [$share, $ok] = write_designation_sonar_share($body['sonar_volume_share']);
+        if (!$ok) {
+            return [null, 'Udział wolumenu SONAR musi być liczbą nie mniejszą niż 0.'];
+        }
+    } else {
+        $share = $slots[0][1];
+    }
+    if ($code === null) {
+        $share = null;
+    } elseif ($share === null) {
+        return [null, 'Po wpisaniu numeru SONAR udział wolumenu jest wymagany.'];
+    }
+    $slots[0] = [$code, $share];
+    return [$slots, null];
+}
+
+/** @param list<array{0:?string,1:?float}> $slots */
+function write_designation_sonar_public(array $slots): array
+{
+    $out = [];
+    foreach ($slots as [$code, $share]) {
+        if ($code === null || $code === '') {
+            continue;
+        }
+        $out[] = ['code' => $code, 'share' => $share];
+    }
+    return $out;
+}
+
 /** Klucz numeru SAP detalu: bez numeru porządkowego „ (n)”, bez końcówki .0, bez zer wiodących przy samym numerze. */
 function write_designation_sap_key(?string $sap): string
 {
@@ -667,22 +815,106 @@ function write_designation(PDO $pdo, ?int $id): void
     $slot = array_key_exists('slot_number', $body)
         ? (trim((string) ($body['slot_number'] ?? '')) !== '' ? trim((string) $body['slot_number']) : null)
         : ($existing['slot_number'] ?? null);
+    [$sonarSlots, $sonarError] = write_designation_sonar_slots($body, $existing);
+    if ($sonarError !== null) {
+        json_response(400, ['error' => $sonarError]);
+    }
+    $sonarValues = [];
+    foreach ($sonarSlots as [$sonarCode, $sonarShare]) {
+        $sonarValues[] = $sonarCode;
+        $sonarValues[] = $sonarShare;
+    }
+    $newStatus = array_key_exists('status', $body)
+        ? ($body['status'] === 'inactive' ? 'inactive' : 'active')
+        : (string) ($existing['status'] ?? 'active');
+    $previousStatus = (string) ($existing['status'] ?? 'active');
     if ($id === null) {
-        $pdo->prepare('INSERT INTO part_designations (designation, sap_number, alias, free_text, slot_number) VALUES (?, ?, ?, ?, ?)')
-            ->execute([$designation, $sap, $alias, $free, $slot]);
+        $pdo->prepare('INSERT INTO part_designations (designation, sap_number, alias, free_text, slot_number, sonar_part_code, sonar_volume_share, sonar_part_code_2, sonar_volume_share_2, sonar_part_code_3, sonar_volume_share_3, sonar_part_code_4, sonar_volume_share_4) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([$designation, $sap, $alias, $free, $slot, ...$sonarValues]);
         $id = (int) $pdo->lastInsertId();
         $status = 201;
     } else {
-        $pdo->prepare('UPDATE part_designations SET designation = ?, sap_number = ?, alias = ?, free_text = ?, slot_number = ? WHERE id = ?')
-            ->execute([$designation, $sap, $alias, $free, $slot, $id]);
+        $pdo->prepare('UPDATE part_designations SET designation = ?, sap_number = ?, alias = ?, free_text = ?, slot_number = ?, sonar_part_code = ?, sonar_volume_share = ?, sonar_part_code_2 = ?, sonar_volume_share_2 = ?, sonar_part_code_3 = ?, sonar_volume_share_3 = ?, sonar_part_code_4 = ?, sonar_volume_share_4 = ? WHERE id = ?')
+            ->execute([$designation, $sap, $alias, $free, $slot, ...$sonarValues, $id]);
         $status = 200;
+    }
+    if ($newStatus !== $previousStatus || $newStatus === 'inactive') {
+        $pdo->prepare('UPDATE part_designations SET status = ? WHERE id = ?')->execute([$newStatus, $id]);
+    }
+    if ($existing !== null && $newStatus !== $previousStatus) {
+        $auth = require_permission($pdo, 'designations.edit');
+        $label = write_designation_value($sap, $alias, $free);
+        $links = $pdo->prepare('SELECT id, project_id FROM parts WHERE designation_id = ?');
+        $links->execute([$id]);
+        foreach ($links->fetchAll() as $link) {
+            write_note(
+                $pdo,
+                (int) $link['project_id'],
+                $newStatus === 'inactive'
+                    ? 'Automatyczna zmiana: dezaktywowano detal "' . $label . '" (nie liczy się do obciążenia).'
+                    : 'Automatyczna zmiana: aktywowano detal "' . $label . '".',
+                user_login_label($auth['user']),
+                (int) $link['id']
+            );
+        }
     }
     foreach (designation_rows($pdo) as $row) {
         if ((int) $row['id'] === $id) {
             json_response($status, $row);
         }
     }
-    json_response($status, ['id' => $id, 'designation' => $designation, 'sap_number' => $sap, 'alias' => $alias, 'free_text' => $free, 'slot_number' => $slot, 'projects' => [], 'machine_lines' => []]);
+    $sonarPublic = write_designation_sonar_public($sonarSlots);
+    json_response($status, ['id' => $id, 'designation' => $designation, 'sap_number' => $sap, 'alias' => $alias, 'free_text' => $free, 'slot_number' => $slot, 'sonar_part_code' => $sonarPublic[0]['code'] ?? null, 'sonar_volume_share' => $sonarPublic[0]['share'] ?? null, 'sonar' => $sonarPublic, 'projects' => [], 'machine_lines' => []]);
+}
+
+/** Usuwa detal razem z przypisaniami do projektów (operacje i wolumeny schodzą kaskadowo). */
+function write_designation_delete_with_links(PDO $pdo, int $id): void
+{
+    $auth = require_permission($pdo, 'designations.delete');
+    $row = $pdo->prepare('SELECT id, sap_number, alias, free_text, designation FROM part_designations WHERE id = ?');
+    $row->execute([$id]);
+    $designation = $row->fetch();
+    if (!$designation) {
+        json_response(404, ['error' => 'Not found']);
+    }
+    $label = write_designation_value(
+        write_designation_text($designation['sap_number']),
+        write_designation_text($designation['alias']),
+        write_designation_text($designation['free_text'])
+    );
+    if ($label === '-' && trim((string) $designation['designation']) !== '') {
+        $label = trim((string) $designation['designation']);
+    }
+    $parts = $pdo->prepare('SELECT id, project_id FROM parts WHERE designation_id = ?');
+    $parts->execute([$id]);
+    $partRows = $parts->fetchAll();
+    $pdo->beginTransaction();
+    try {
+        $author = user_login_label($auth['user']);
+        foreach ($partRows as $part) {
+            write_note(
+                $pdo,
+                (int) $part['project_id'],
+                'Automatyczna zmiana: usunięto detal "' . $label . '" wraz z przypisaniem, operacjami i wolumenami.',
+                $author,
+                (int) $part['id']
+            );
+        }
+        $pdo->prepare('DELETE FROM parts WHERE designation_id = ?')->execute([$id]);
+        $gone = $pdo->prepare('DELETE FROM part_designations WHERE id = ?');
+        $gone->execute([$id]);
+        if ($gone->rowCount() === 0) {
+            $pdo->rollBack();
+            json_response(404, ['error' => 'Not found']);
+        }
+        $pdo->commit();
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        json_response(400, ['error' => 'Nie udało się usunąć detalu wraz z powiązaniami.']);
+    }
+    write_no_content();
 }
 
 function write_project_actor(PDO $pdo, int $projectId): array
@@ -1957,6 +2189,9 @@ function handle_writes(string $method, string $path): bool
     } elseif ($method === 'PUT' && preg_match('#^/settings/designations/(\d+)$#', $path, $match) === 1) {
         $route = 'designation-update';
         $designationId = (int) $match[1];
+    } elseif ($method === 'POST' && preg_match('#^/settings/designations/(\d+)/delete-with-links$#', $path, $match) === 1) {
+        $route = 'designation-delete-links';
+        $designationId = (int) $match[1];
     }
     if ($route === '') {
         return false;
@@ -2037,6 +2272,9 @@ function handle_writes(string $method, string $path): bool
     }
     if ($route === 'designation-create') {
         write_designation($pdo, null);
+    }
+    if ($route === 'designation-delete-links') {
+        write_designation_delete_with_links($pdo, $designationId);
     }
     write_designation($pdo, $designationId);
     return true;

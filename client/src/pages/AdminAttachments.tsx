@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../api/client';
+import { api, type SonarImportReportRow } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import SortableTh from '../components/SortableTh';
 import { useI18n } from '../context/I18nContext';
 import { sortRows, useTableSort } from '../utils/tableSort';
@@ -34,6 +35,9 @@ type SortCol = 'date' | 'project' | 'file' | 'location' | 'size' | 'author' | 's
 
 export default function AdminAttachments() {
   const { t } = useI18n();
+  const { hasPermission } = useAuth();
+  const [sonarReports, setSonarReports] = useState<SonarImportReportRow[]>([]);
+  const [sonarError, setSonarError] = useState<string | null>(null);
   const [rows, setRows] = useState<AdminAttachmentRow[]>([]);
   const [storageConfigured, setStorageConfigured] = useState(false);
   const [storageRoot, setStorageRoot] = useState<string | null>(null);
@@ -42,7 +46,19 @@ export default function AdminAttachments() {
   const [text, setText] = useState('');
   const { sortCol, sortDir, toggle } = useTableSort<SortCol>('date', 'desc');
 
+  const loadSonarReports = () => {
+    setSonarError(null);
+    api.admin
+      .listSonarImportReports()
+      .then((data) => setSonarReports(data.reports ?? []))
+      .catch((e: any) => {
+        setSonarReports([]);
+        setSonarError(e?.message || t('scenarioCompare.loadError'));
+      });
+  };
+
   const load = () => {
+    loadSonarReports();
     setLoading(true);
     setError(null);
     api.admin
@@ -218,6 +234,79 @@ export default function AdminAttachments() {
                       <span style={{ color: '#c62828', fontWeight: 600 }}>{t('admin.attachmentsStatusMissing')}</span>
                     ) : (
                       <span style={{ color: '#999' }}>{t('admin.attachmentsStatusUnknown')}</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <h2 style={{ marginTop: '2rem' }}>{t('scenarioCompare.reportsTitle')}</h2>
+      <p style={{ color: '#666', marginBottom: '1rem', maxWidth: 820 }}>{t('scenarioCompare.reportsIntro')}</p>
+      {sonarError && <p style={{ color: '#c62828' }}>{sonarError}</p>}
+      {sonarReports.length === 0 ? (
+        <p style={{ color: '#666' }}>{t('scenarioCompare.reportsEmpty')}</p>
+      ) : (
+        <div style={{ overflowX: 'auto', background: '#fff', borderRadius: 8, boxShadow: '0 1px 3px rgba(0,0,0,0.08)' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <thead>
+              <tr style={{ background: '#f5f5f5', textAlign: 'left' }}>
+                <th style={{ padding: '0.65rem 0.75rem' }}>{t('scenarioCompare.colDate')}</th>
+                <th style={{ padding: '0.65rem 0.75rem' }}>{t('scenarioCompare.colKind')}</th>
+                <th style={{ padding: '0.65rem 0.75rem' }}>{t('scenarioCompare.colFile')}</th>
+                <th style={{ padding: '0.65rem 0.75rem' }}>{t('scenarioCompare.colSize')}</th>
+                <th style={{ padding: '0.65rem 0.75rem' }}>{t('scenarioCompare.colAuthor')}</th>
+                <th style={{ padding: '0.65rem 0.75rem' }} />
+              </tr>
+            </thead>
+            <tbody>
+              {sonarReports.map((r) => (
+                <tr key={r.id} style={{ borderTop: '1px solid #eee' }}>
+                  <td style={{ padding: '0.65rem 0.75rem', whiteSpace: 'nowrap', verticalAlign: 'top' }}>
+                    {r.created_at ? new Date(r.created_at.replace(' ', 'T')).toLocaleString() : '—'}
+                  </td>
+                  <td style={{ padding: '0.65rem 0.75rem', verticalAlign: 'top' }}>
+                    <div style={{ fontWeight: 600 }}>{r.kind_label}</div>
+                    {r.description ? <div style={{ marginTop: 4, color: '#666', fontSize: 12 }}>{r.description}</div> : null}
+                  </td>
+                  <td style={{ padding: '0.65rem 0.75rem', verticalAlign: 'top', wordBreak: 'break-all' }}>
+                    {r.original_filename}
+                    {!r.file_exists ? <div style={{ color: '#c62828', fontSize: 12 }}>{t('scenarioCompare.fileMissing')}</div> : null}
+                  </td>
+                  <td style={{ padding: '0.65rem 0.75rem', whiteSpace: 'nowrap', verticalAlign: 'top' }}>
+                    {formatAttachmentSize(Number(r.size_bytes))}
+                  </td>
+                  <td style={{ padding: '0.65rem 0.75rem', verticalAlign: 'top' }}>{r.created_by || '—'}</td>
+                  <td style={{ padding: '0.65rem 0.75rem', whiteSpace: 'nowrap', verticalAlign: 'top' }}>
+                    {hasPermission('admin_attachments.download') && r.file_exists && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          api.admin
+                            .downloadSonarImportReport(r.id, r.original_filename)
+                            .catch((e: any) => setSonarError(e?.message || t('scenarioCompare.loadError')))
+                        }
+                        style={{ padding: '0.3rem 0.7rem', background: 'var(--cap-green)', color: '#fff', border: 'none', borderRadius: 4, marginRight: 6 }}
+                      >
+                        {t('scenarioCompare.download')}
+                      </button>
+                    )}
+                    {hasPermission('admin_database.edit') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!window.confirm(t('scenarioCompare.deleteConfirm', { name: r.original_filename }))) return;
+                          api.admin
+                            .deleteSonarImportReport(r.id)
+                            .then(loadSonarReports)
+                            .catch((e: any) => setSonarError(e?.message || t('scenarioCompare.loadError')));
+                        }}
+                        style={{ padding: '0.3rem 0.7rem', background: '#c62828', color: '#fff', border: 'none', borderRadius: 4 }}
+                      >
+                        {t('scenarioCompare.delete')}
+                      </button>
                     )}
                   </td>
                 </tr>

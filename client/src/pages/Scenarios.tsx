@@ -19,6 +19,10 @@ type ScenarioRow = {
   updated_at?: string | null;
   archived_at?: string | null;
   is_confidential?: boolean | number;
+  compare_mode?: 'live' | 'scenario' | null;
+  compare_scenario_id?: number | null;
+  compare_scenario_name?: string | null;
+  is_auto?: number;
 };
 
 /** Jednakowa szerokość przycisków w kolumnie akcji (Aktywne i Archiwum). */
@@ -87,6 +91,13 @@ export default function Scenarios() {
         ? t('scenarios.sourceCallOffNamed', { name: s.source_call_off_name })
         : t('scenarios.sourceCallOffId', { id: s.source_call_off_comparison_id });
       return base + suffix;
+    }
+    if (s.compare_mode === 'live' || s.compare_mode === 'scenario') {
+      const target =
+        s.compare_mode === 'live'
+          ? t('scenarioCompare.liveName')
+          : s.compare_scenario_name || `#${s.compare_scenario_id ?? ''}`;
+      return base + t('scenarioCompare.sourceSuffix', { name: target });
     }
     return base;
   };
@@ -193,6 +204,16 @@ export default function Scenarios() {
             <tr key={s.id}>
               <td style={{ padding: '0.75rem' }}>
                 {s.name}
+                {s.compare_mode ? (
+                  <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, letterSpacing: 0.3, color: '#00695c', background: '#e0f2f1', borderRadius: 4, padding: '1px 6px' }}>
+                    {t('scenarioCompare.badge')}
+                  </span>
+                ) : null}
+                {Number(s.is_auto) === 1 ? (
+                  <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, letterSpacing: 0.3, color: '#455a64', background: '#eceff1', borderRadius: 4, padding: '1px 6px' }}>
+                    {t('scenarioCompare.autoBadge')}
+                  </span>
+                ) : null}
                 {Number(s.is_confidential) === 1 ? (
                   <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, letterSpacing: 0.3, color: '#6a1b9a', background: '#f3e5f5', borderRadius: 4, padding: '1px 6px' }}>
                     confidential

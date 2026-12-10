@@ -40,6 +40,32 @@ function machines_import_instruction_rows(string $locale): array
     ];
 }
 
+function designations_sonar_instruction_rows(string $locale): array
+{
+    if ($locale === 'pl') {
+        return [
+            ['Arkusz Detale: id (identyfikator detalu — NIE zmieniaj), numer_sap, alias, opis (free text) — kolumny informacyjne, służą do rozpoznania detalu i nie są zmieniane importem. Kolumna status (active/inactive lub aktywny/nieaktywny) ustawia status detalu: nieaktywny detal zostaje w projektach, ale nie obciąża capacity; puste = bez zmian.'],
+            ['Uzupełnij pary kolumn: sonar_part_code + udzial_wolumenu_sonar (udział w procentach, np. 12,5 — bez znaku %; format komórki zostaw „Ogólne”). Jedna referencja może mieć do 4 numerów: kolumny _2, _3 i _4. Numer SONAR nie jest obowiązkowy, ale po jego wpisaniu udział jest wymagany.'],
+            ['Detal jest rozpoznawany po kolumnie id; gdy id jest puste lub nieznane — po numerze SAP (dokładnie jak w katalogu). Nie dodawaj ani nie usuwaj wierszy z nowymi detalami — taki import ich nie utworzy.'],
+            ['Pusta para kolumn = ten numer SONAR bez zmian. Aby wyczyścić numer, edytuj detal w liście detali. Import aktualizuje WYŁĄCZNIE numery SONAR, udziały i status detalu. Potwierdzenie: IMPORTUJ_SONAR lub IMPORT_SONAR.'],
+        ];
+    }
+    if ($locale === 'de') {
+        return [
+            ['Blatt Detale: id (Teil-ID — NICHT ändern), numer_sap, alias, opis (Freitext) — nur zur Identifikation, werden durch den Import nicht geändert. Spalte status (active/inactive bzw. aktiv/inaktiv) setzt den Status des Teils: ein inaktives Teil bleibt in den Projekten, belastet aber nicht die Kapazität; leer = unverändert.'],
+            ['Paare ausfüllen: sonar_part_code + udzial_wolumenu_sonar (Anteil in Prozent, z. B. 12,5 — ohne %; Zellformat „Standard“). Bis zu 4 Nummern je Teil: Spalten _2, _3 und _4. SONAR-Nummer ist optional, der Anteil ist Pflicht, sobald eine Nummer steht.'],
+            ['Teil wird über id erkannt; ist id leer/unbekannt — über die SAP-Nummer (exakt wie im Katalog). Neue Zeilen legen keine neuen Teile an.'],
+            ['Leeres Paar = diese SONAR-Nummer bleibt unverändert. Zum Löschen das Teil in der Teileliste bearbeiten. Der Import aktualisiert NUR SONAR-Nummern, Anteile und den Teilestatus. Bestätigung: IMPORT_SONAR oder IMPORTUJ_SONAR.'],
+        ];
+    }
+    return [
+        ['Sheet Detale: id (part id — do NOT change), numer_sap, alias, opis (free text) — informational columns used to identify the part; the import does not change them. The status column (active/inactive) sets the part status: an inactive part stays in projects but does not load capacity; empty = unchanged.'],
+        ['Fill pairs: sonar_part_code + udzial_wolumenu_sonar (share in percent, e.g. 12.5 — no % sign; keep the cell format "General"). One part can have up to 4 numbers: columns _2, _3 and _4. The SONAR number is optional, but the share is required once a number is entered.'],
+        ['A part is matched by id; if id is empty/unknown — by SAP number (exactly as in the catalog). New rows do not create new parts.'],
+        ['An empty pair leaves that SONAR number unchanged. To clear a number, edit the part in the parts list. The import updates ONLY SONAR numbers, shares and the part status. Confirmation: IMPORT_SONAR or IMPORTUJ_SONAR.'],
+    ];
+}
+
 function data_import_instruction_rows(string $locale): array
 {
     if ($locale === 'pl') {

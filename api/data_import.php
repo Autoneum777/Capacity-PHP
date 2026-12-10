@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/bundle_import.php';
 require_once __DIR__ . '/import_instructions.php';
+require_once __DIR__ . '/sonar_volumes.php';
 
 /*
  * "Import danych (Excel)" — samodzielna wersja (v1/operacje-v3) zaprojektowana od zera dla backendu PHP.
@@ -37,6 +38,22 @@ function data_import_confirm_machines(string $confirm): bool
     return $confirm === MACHINES_IMPORT_CONFIRM_PHRASE || $confirm === MACHINES_IMPORT_CONFIRM_PHRASE_EN;
 }
 const MACHINES_IMPORT_TEMPLATE_FILENAME = 'maszyny_import.xlsx';
+const DESIGNATIONS_SONAR_FILENAME = 'detale_sonar.xlsx';
+const DESIGNATIONS_SONAR_HEADERS = [
+    'id', 'numer_sap', 'alias', 'opis', 'status',
+    'sonar_part_code', 'udzial_wolumenu_sonar',
+    'sonar_part_code_2', 'udzial_wolumenu_sonar_2',
+    'sonar_part_code_3', 'udzial_wolumenu_sonar_3',
+    'sonar_part_code_4', 'udzial_wolumenu_sonar_4',
+];
+const DESIGNATIONS_SONAR_PAIRS = [
+    ['sonar_part_code', 'udzial_wolumenu_sonar'],
+    ['sonar_part_code_2', 'udzial_wolumenu_sonar_2'],
+    ['sonar_part_code_3', 'udzial_wolumenu_sonar_3'],
+    ['sonar_part_code_4', 'udzial_wolumenu_sonar_4'],
+];
+const DESIGNATIONS_SONAR_CONFIRM_PHRASE = 'IMPORTUJ_SONAR';
+const DESIGNATIONS_SONAR_CONFIRM_PHRASE_EN = 'IMPORT_SONAR';
 
 const DATA_IMPORT_MACHINES_HEADERS = ['numer_wewnetrzny', 'numer_sap', 'typ', 'status', 'lokalizacja'];
 const DATA_IMPORT_PHASES_HEADERS = ['nazwa'];
@@ -106,6 +123,89 @@ function handle_data_import(string $method, string $path, PDO $pdo): bool
     if ($method === 'POST' && $path === '/admin/machines-import') {
         machines_import_run_request($pdo);
         return true;
+    }
+
+    if ($method === 'GET' && $path === '/admin/designations-sonar-template.xlsx') {
+        require_permission($pdo, 'admin_settings.view');
+        $locale = import_request_locale();
+        $statusFilter = designations_sonar_template_statuses((string) ($_GET['statuses'] ?? ''));
+        $rows = [];
+        foreach ($pdo->query(
+            'SELECT id, sap_number, alias, free_text, status,                    sonar_part_code, sonar_volume_share,
+                    sonar_part_code_2, sonar_volume_share_2,
+                    sonar_part_code_3, sonar_volume_share_3,
+                    sonar_part_code_4, sonar_volume_share_4
+             FROM part_designations
+             WHERE ' . designations_status_where($pdo, $statusFilter) . '
+             ORDER BY COALESCE(sap_number, alias, designation, free_text), id'
+        ) as $row) {
+            $line = [
+                (int) $row['id'],
+                write_designation_text($row['sap_number']),
+                write_designation_text($row['alias']),
+                write_designation_text($row['free_text']),
+                (string) ($row['status'] ?? 'active') === 'inactive' ? 'inactive' : 'active',
+            ];
+            foreach (write_designation_sonar_existing_slots($row) as [$code, $share]) {
+                $line[] = $code;
+                $line[] = $share;
+            }
+            $rows[] = $line;
+        }
+        $bytes = data_import_xlsx_build([
+            ['name' => 'Detale', 'headers' => DESIGNATIONS_SONAR_HEADERS, 'rows' => $rows],
+            ['name' => BUNDLE_README_SHEET, 'headers' => [import_readme_header($locale)], 'rows' => designations_sonar_instruction_rows($locale)],
+        ]);
+        header_remove('Content-Type');
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header('Content-Disposition: attachment; filename="' . DESIGNATIONS_SONAR_FILENAME . '"');
+        header('Content-Length: ' . strlen($bytes));
+        echo $bytes;
+        return true;
+    }
+
+    if ($method === 'POST' && $path === '/admin/designations-sonar-import') {
+        designations_sonar_import_run_request($pdo);
+        return true;
+    }
+
+    if ($method === 'GET' && $path === '/admin/sonar-volumes-config') {
+        require_permission($pdo, 'admin_settings.view');
+        json_response(200, sonar_volumes_config_response($pdo));
+    }
+
+    if ($method === 'POST' && $path === '/admin/sonar-volumes-config') {
+        require_permission($pdo, 'admin_database.edit');
+        [$cfg, $error] = sonar_volumes_normalize_config(request_json());
+        if ($error !== null) {
+            json_response(400, ['error' => $error]);
+        }
+        admin_set($pdo, SONAR_VOLUMES_CONFIG_KEY, json_encode($cfg, JSON_UNESCAPED_UNICODE));
+        json_response(200, sonar_volumes_config_response($pdo));
+    }
+
+    if ($method === 'POST' && $path === '/admin/sonar-volumes-import') {
+        sonar_volumes_import_run_request($pdo);
+        return true;
+    }
+
+    if ($method === 'POST' && $path === '/admin/sonar-volumes-report') {
+        sonar_volumes_report_request($pdo);
+        return true;
+    }
+
+    if (sonar_report_handle_request($method, $path, $pdo)) {
+        return true;
+    }
+
+    if ($method === 'GET' && $path === '/admin/sonar-volumes-diff-report') {
+        sonar_volumes_download_diff_report($pdo);
+        return true;
+    }
+
+    if ($method === 'GET' && $path === '/admin/designations-multi-project.xlsx') {
+        require_permission($pdo, 'admin_settings.view');
+        sonar_volumes_send_xlsx(sonar_volumes_multi_project_xlsx($pdo), DESIGNATIONS_MULTI_PROJECT_FILENAME);
     }
 
     return false;
@@ -847,6 +947,310 @@ function machines_import_run_request(PDO $pdo): void
         'skipped' => $skipped,
         'errors' => $errors,
         'types_added' => array_keys($typesAdded),
+        'backup_file' => $backupFile,
+        'backup_at' => $backupFile !== null ? date('Y-m-d H:i:s') : null,
+    ]);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Lista detali — SONAR (Excel)                                           */
+/* ---------------------------------------------------------------------- */
+
+/** Statusy do pobrania w szablonie (parametr statuses=active,inactive); puste/nieznane = oba. */
+function designations_sonar_template_statuses(string $raw): array
+{
+    $out = [];
+    foreach (explode(',', $raw) as $item) {
+        $item = strtolower(trim($item));
+        if ($item === 'active' || $item === 'inactive') {
+            $out[$item] = true;
+        }
+    }
+    return $out === [] ? ['active', 'inactive'] : array_keys($out);
+}
+
+/** Fragment WHERE po statusie detalu (wartości z białej listy). */
+function designations_status_where(PDO $pdo, array $statuses): string
+{
+    return 'COALESCE(status, \'active\') IN (' . implode(',', array_map(static fn(string $s): string => $pdo->quote($s), $statuses)) . ')';
+}
+
+/**
+ * Status z komórki pliku: null = puste (bez zmian), false = nieprawidłowa wartość.
+ */
+function designations_status_parse(mixed $raw): string|false|null
+{
+    $text = strtolower(trim((string) ($raw ?? '')));
+    if ($text === '') {
+        return null;
+    }
+    if (in_array($text, ['active', 'aktywny', 'aktywna', 'aktiv', '1', 'tak', 'yes', 'ja', 'true'], true)) {
+        return 'active';
+    }
+    if (in_array($text, ['inactive', 'nieaktywny', 'nieaktywna', 'inaktiv', '0', 'nie', 'no', 'nein', 'false'], true)) {
+        return 'inactive';
+    }
+    return false;
+}
+
+function data_import_confirm_designations_sonar(string $confirm): bool
+{
+    return $confirm === DESIGNATIONS_SONAR_CONFIRM_PHRASE || $confirm === DESIGNATIONS_SONAR_CONFIRM_PHRASE_EN;
+}
+
+/**
+ * Znajduje id detalu po id z pliku, a gdy go brak/nieznane — po numerze SAP.
+ * Zwraca [id|null, powód_błędu|null].
+ *
+ * @param array<int, array{id:int, sap:string, key:string}> $catalog
+ */
+function designations_sonar_resolve(array $catalog, mixed $idCell, mixed $sapCell): array
+{
+    $idText = data_import_str($idCell);
+    if ($idText !== '' && ctype_digit(preg_replace('/\.0+$/', '', $idText) ?? $idText)) {
+        $id = (int) preg_replace('/\.0+$/', '', $idText);
+        if (isset($catalog[$id])) {
+            return [$id, null];
+        }
+    }
+    $sap = write_designation_text($sapCell !== null ? (string) $sapCell : null);
+    if ($sap === null) {
+        return [null, 'nie rozpoznano detalu (brak poprawnego id i numeru SAP)'];
+    }
+    $exact = [];
+    $fold = function_exists('mb_strtolower') ? 'mb_strtolower' : 'strtolower';
+    foreach ($catalog as $entry) {
+        if ($fold($entry['sap']) === $fold($sap)) {
+            $exact[] = $entry['id'];
+        }
+    }
+    if (count($exact) === 1) {
+        return [$exact[0], null];
+    }
+    $key = write_designation_sap_key($sap);
+    $byKey = [];
+    foreach ($catalog as $entry) {
+        if ($key !== '' && $entry['key'] === $key) {
+            $byKey[] = $entry['id'];
+        }
+    }
+    if (count($byKey) === 1) {
+        return [$byKey[0], null];
+    }
+    if (count($byKey) > 1 || count($exact) > 1) {
+        return [null, 'numer SAP „' . $sap . '” jest niejednoznaczny — użyj kolumny id'];
+    }
+    return [null, 'nie znaleziono detalu o numerze SAP „' . $sap . '”'];
+}
+
+function designations_sonar_import_run_request(PDO $pdo): void
+{
+    require_permission($pdo, 'admin_database.edit');
+    $length = (int) ($_SERVER['CONTENT_LENGTH'] ?? 0);
+    if ($length > 0 && $_POST === [] && $_FILES === []) {
+        json_response(413, ['error' => 'Plik jest za duży dla limitu przesyłania PHP.']);
+    }
+    $confirm = data_import_str($_POST['confirm'] ?? null);
+    if (!data_import_confirm_designations_sonar($confirm)) {
+        json_response(400, ['error' => 'Confirm import: send form field confirm with exactly ' . DESIGNATIONS_SONAR_CONFIRM_PHRASE_EN . ' or ' . DESIGNATIONS_SONAR_CONFIRM_PHRASE . '.']);
+    }
+    $file = $_FILES['file'] ?? null;
+    if (!is_array($file) || (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        $code = (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE);
+        $message = $code === UPLOAD_ERR_INI_SIZE || $code === UPLOAD_ERR_FORM_SIZE
+            ? 'Plik jest za duży dla limitu przesyłania PHP.'
+            : 'Brak pliku .xlsx (pole formularza: file).';
+        json_response(400, ['error' => $message]);
+    }
+    $path = (string) ($file['tmp_name'] ?? '');
+    if ($path === '' || !is_file($path)) {
+        json_response(400, ['error' => 'Brak pliku .xlsx (pole formularza: file).']);
+    }
+    try {
+        $sheets = bundle_read_xlsx($path);
+    } catch (Throwable $e) {
+        json_response(400, ['error' => $e->getMessage()]);
+    }
+    $rows = $sheets['Detale'] ?? (count($sheets) > 0 ? reset($sheets) : null);
+    if (!is_array($rows)) {
+        json_response(400, ['error' => 'W pliku nie znaleziono arkusza „Detale”.']);
+    }
+    if ($rows !== []) {
+        $firstRow = reset($rows);
+        $hasSonarColumn = array_key_exists('status', $firstRow);
+        foreach (DESIGNATIONS_SONAR_PAIRS as [$codeCol, $shareCol]) {
+            if (array_key_exists($codeCol, $firstRow) || array_key_exists($shareCol, $firstRow)) {
+                $hasSonarColumn = true;
+                break;
+            }
+        }
+        if (!$hasSonarColumn) {
+            json_response(400, ['error' => 'W arkuszu „Detale” brak kolumn status ani sonar_part_code / udzial_wolumenu_sonar. Użyj pliku pobranego z aplikacji.']);
+        }
+    }
+
+    $catalog = [];
+    foreach ($pdo->query(
+        'SELECT id, sap_number, status, sonar_part_code, sonar_volume_share,
+                sonar_part_code_2, sonar_volume_share_2,
+                sonar_part_code_3, sonar_volume_share_3,
+                sonar_part_code_4, sonar_volume_share_4
+         FROM part_designations'
+    ) as $row) {
+        $sap = write_designation_text($row['sap_number']) ?? '';
+        $catalog[(int) $row['id']] = [
+            'id' => (int) $row['id'],
+            'sap' => $sap,
+            'key' => write_designation_sap_key($sap),
+            'slots' => write_designation_sonar_existing_slots($row),
+            'status' => (string) ($row['status'] ?? 'active') === 'inactive' ? 'inactive' : 'active',
+        ];
+    }
+
+    $statusChanged = 0;
+    $updated = 0;
+    $unchanged = 0;
+    $skipped = 0;
+    $errors = [];
+    $seen = [];
+    $backupFile = data_import_try_backup();
+
+    $pdo->beginTransaction();
+    try {
+        $update = $pdo->prepare(
+            'UPDATE part_designations
+             SET sonar_part_code = ?, sonar_volume_share = ?,
+                 sonar_part_code_2 = ?, sonar_volume_share_2 = ?,
+                 sonar_part_code_3 = ?, sonar_volume_share_3 = ?,
+                 sonar_part_code_4 = ?, sonar_volume_share_4 = ?,
+                 status = ?
+             WHERE id = ?'
+        );
+        foreach ($rows as $i => $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $rowNum = $i + 2;
+            [$id, $reason] = designations_sonar_resolve($catalog, $row['id'] ?? null, $row['numer_sap'] ?? null);
+            if ($id === null) {
+                $skipped++;
+                $errors[] = 'Wiersz ' . $rowNum . ': ' . $reason;
+                continue;
+            }
+            if (isset($seen[$id])) {
+                $skipped++;
+                $errors[] = 'Wiersz ' . $rowNum . ': detal (id ' . $id . ') występuje w pliku więcej niż raz — pominięto';
+                continue;
+            }
+            $seen[$id] = true;
+
+            $slots = $catalog[$id]['slots'];
+            $rowError = null;
+            $newStatus = $catalog[$id]['status'];
+            if (array_key_exists('status', $row)) {
+                $parsedStatus = designations_status_parse($row['status']);
+                if ($parsedStatus === false) {
+                    $skipped++;
+                    $errors[] = 'Wiersz ' . $rowNum . ': nieprawidłowy status „' . trim((string) $row['status']) . '” (oczekiwano active/inactive lub aktywny/nieaktywny) — wiersz pominięto';
+                    continue;
+                }
+                if ($parsedStatus !== null) {
+                    $newStatus = $parsedStatus;
+                }
+            }            foreach (DESIGNATIONS_SONAR_PAIRS as $slotIndex => [$codeCol, $shareCol]) {
+                if (!array_key_exists($codeCol, $row) && !array_key_exists($shareCol, $row)) {
+                    continue;
+                }
+                $rawCode = $row[$codeCol] ?? null;
+                $rawShare = $row[$shareCol] ?? null;
+                $codeBlank = $rawCode === null || trim((string) $rawCode) === '';
+                $shareBlank = $rawShare === null || trim((string) $rawShare) === '';
+                if ($codeBlank && $shareBlank) {
+                    continue;
+                }
+                $n = $slotIndex + 1;
+                if ($codeBlank) {
+                    $rowError = 'Wiersz ' . $rowNum . ': udział wolumenu SONAR ' . $n . ' wymaga numeru SONAR — wiersz pominięto';
+                    break;
+                }
+                if ($shareBlank) {
+                    $rowError = 'Wiersz ' . $rowNum . ': po wpisaniu numeru SONAR ' . $n . ' udział wolumenu jest wymagany — wiersz pominięto';
+                    break;
+                }
+                $code = write_designation_sonar_code($rawCode);
+                [$share, $ok] = write_designation_sonar_share($rawShare);
+                if ($code === null || !$ok || $share === null) {
+                    $rowError = 'Wiersz ' . $rowNum . ': nieprawidłowy udział wolumenu SONAR „' . trim((string) $rawShare) . '” (oczekiwana liczba ≥ 0) — wiersz pominięto';
+                    break;
+                }
+                $slots[$slotIndex] = [$code, $share];
+            }
+            if ($rowError !== null) {
+                $skipped++;
+                $errors[] = $rowError;
+                continue;
+            }
+            $seenCodes = [];
+            foreach ($slots as $slotIndex => [$code]) {
+                if ($code === null || $code === '') {
+                    continue;
+                }
+                $key = function_exists('mb_strtolower') ? mb_strtolower($code) : strtolower($code);
+                if (isset($seenCodes[$key])) {
+                    $rowError = 'Wiersz ' . $rowNum . ': numer SONAR „' . $code . '” powtarza się na tym detalu — wiersz pominięto';
+                    break;
+                }
+                $seenCodes[$key] = true;
+            }
+            if ($rowError !== null) {
+                $skipped++;
+                $errors[] = $rowError;
+                continue;
+            }
+            $same = $newStatus === $catalog[$id]['status'];
+            foreach ($slots as $slotIndex => [$code, $share]) {
+                [$oldCode, $oldShare] = $catalog[$id]['slots'][$slotIndex];
+                $sameShare = ($share === null && $oldShare === null)
+                    || ($share !== null && $oldShare !== null && abs($share - $oldShare) < 1e-9);
+                if ($code !== $oldCode || !$sameShare) {
+                    $same = false;
+                    break;
+                }
+            }
+            if ($same) {
+                $unchanged++;
+                continue;
+            }
+            $values = [];
+            foreach ($slots as [$code, $share]) {
+                $values[] = $code;
+                $values[] = $share;
+            }
+            $values[] = $newStatus;
+            $values[] = $id;
+            $update->execute($values);
+            if ($newStatus !== $catalog[$id]['status']) {
+                $statusChanged++;
+            }
+            $catalog[$id]['slots'] = $slots;
+            $catalog[$id]['status'] = $newStatus;
+            $updated++;
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        json_response(500, ['error' => $e->getMessage()]);
+    }
+
+    json_response(200, [
+        'ok' => true,
+        'updated' => $updated,
+        'unchanged' => $unchanged,
+        'skipped' => $skipped,
+        'status_changed' => $statusChanged,
+        'errors' => $errors,
         'backup_file' => $backupFile,
         'backup_at' => $backupFile !== null ? date('Y-m-d H:i:s') : null,
     ]);

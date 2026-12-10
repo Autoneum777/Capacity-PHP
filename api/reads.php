@@ -226,7 +226,7 @@ function project_rfq_tree(PDO $pdo): array
          JOIN machines m ON m.id = o.machine_id
          LEFT JOIN part_designations pd ON pd.id = pt.designation_id
          LEFT JOIN project_statuses ps ON ps.code = p.status
-         WHERE LOWER(p.status) <> \'active\' AND COALESCE(o.is_active, 1) = 1' . $statusFilterSql . '
+         WHERE LOWER(p.status) <> \'active\' AND COALESCE(o.is_active, 1) = 1 AND COALESCE(pd.status, \'active\') = \'active\'' . $statusFilterSql . '
          ORDER BY COALESCE(ps.sort_order, 999999), p.status, p.client, p.name, pt.id, o.id'
     );
     $treeStmt->execute($onlyStatuses);
@@ -455,7 +455,11 @@ function machine_rows(PDO $pdo): array
 function designation_rows(PDO $pdo): array
 {
     $rows = $pdo->query(
-        'SELECT id, designation, sap_number, alias, free_text, slot_number
+        'SELECT id, designation, sap_number, alias, free_text, slot_number, status,
+                sonar_part_code, sonar_volume_share,
+                sonar_part_code_2, sonar_volume_share_2,
+                sonar_part_code_3, sonar_volume_share_3,
+                sonar_part_code_4, sonar_volume_share_4
          FROM part_designations
          ORDER BY COALESCE(sap_number, alias, designation, free_text)'
     )->fetchAll();
@@ -471,6 +475,10 @@ function designation_rows(PDO $pdo): array
             'alias' => $row['alias'],
             'free_text' => $row['free_text'],
             'slot_number' => $row['slot_number'],
+            'status' => ($row['status'] ?? 'active') === 'inactive' ? 'inactive' : 'active',
+            'sonar_part_code' => $row['sonar_part_code'],
+            'sonar_volume_share' => $row['sonar_volume_share'] !== null ? (float) $row['sonar_volume_share'] : null,
+            'sonar' => write_designation_sonar_public(write_designation_sonar_existing_slots($row)),
             'projects' => [],
             'machine_lines' => [],
         ];
@@ -541,6 +549,146 @@ function designation_rows(PDO $pdo): array
     unset($designation);
 
     return array_values($designations);
+}
+
+/** Podgląd usunięcia detalu: projekty (z wolumenami), operacje i sety, w których jest składnikiem. */
+function designation_delete_preview(PDO $pdo, int $id): ?array
+{
+    $exists = $pdo->prepare('SELECT 1 FROM part_designations WHERE id = ?');
+    $exists->execute([$id]);
+    if (!$exists->fetch()) {
+        return null;
+    }
+    $parts = $pdo->prepare(
+        'SELECT pt.id, pt.project_id, pr.client, pr.name,
+                pt.volume_mode, pt.volume_share_percent, pt.default_volume_value, pt.default_volume_unit,
+                pt.contract_volume_mode, pt.contract_volume_share_percent,
+                pt.contract_default_volume_value, pt.contract_default_volume_unit
+         FROM parts pt
+         JOIN projects pr ON pr.id = pt.project_id
+         WHERE pt.designation_id = ?
+         ORDER BY LOWER(pr.client), LOWER(pr.name), pt.id'
+    );
+    $parts->execute([$id]);
+    $partRows = $parts->fetchAll();
+    $partIds = array_map(fn(array $row): int => (int) $row['id'], $partRows);
+    $prod = designation_preview_part_volumes($pdo, 'part_volume_by_year', $partIds);
+    $contract = designation_preview_part_volumes($pdo, 'part_volume_contract_by_year', $partIds);
+    $projects = [];
+    foreach ($partRows as $row) {
+        $partId = (int) $row['id'];
+        $projects[] = [
+            'part_id' => $partId,
+            'project_id' => (int) $row['project_id'],
+            'client' => (string) $row['client'],
+            'name' => (string) $row['name'],
+            'volume_mode' => (string) $row['volume_mode'],
+            'volume_share_percent' => $row['volume_share_percent'] !== null ? (float) $row['volume_share_percent'] : null,
+            'default_volume_value' => $row['default_volume_value'] !== null ? (float) $row['default_volume_value'] : null,
+            'default_volume_unit' => $row['default_volume_unit'],
+            'volumes' => $prod[$partId] ?? [],
+            'contract_volume_mode' => (string) $row['contract_volume_mode'],
+            'contract_volume_share_percent' => $row['contract_volume_share_percent'] !== null ? (float) $row['contract_volume_share_percent'] : null,
+            'contract_default_volume_value' => $row['contract_default_volume_value'] !== null ? (float) $row['contract_default_volume_value'] : null,
+            'contract_default_volume_unit' => $row['contract_default_volume_unit'],
+            'contract_volumes' => $contract[$partId] ?? [],
+        ];
+    }
+
+    $ops = $pdo->prepare(
+        'SELECT o.id, o.project_id, pr.client AS project_client, pr.name AS project_name,
+                m.internal_number AS machine_internal, ph.name AS phase_name,
+                o.volume_value, o.volume_unit, o.is_set,
+                EXISTS(SELECT 1 FROM operations c WHERE c.split_from_operation_id = o.id) AS has_children
+         FROM operations o
+         JOIN parts pt ON pt.id = o.part_id
+         JOIN projects pr ON pr.id = o.project_id
+         JOIN machines m ON m.id = o.machine_id
+         JOIN process_phases ph ON ph.id = o.phase_id
+         WHERE pt.designation_id = ?
+         ORDER BY LOWER(pr.client), LOWER(pr.name), o.id'
+    );
+    $ops->execute([$id]);
+    $opRows = $ops->fetchAll();
+    $opIds = array_map(fn(array $row): int => (int) $row['id'], $opRows);
+    $opVolumes = [];
+    if ($opIds !== []) {
+        $marks = implode(',', array_fill(0, count($opIds), '?'));
+        $vol = $pdo->prepare("SELECT operation_id, year, volume_value, volume_unit FROM operation_volume_by_year WHERE operation_id IN ($marks) ORDER BY year");
+        $vol->execute($opIds);
+        foreach ($vol as $row) {
+            $opVolumes[(int) $row['operation_id']][] = [
+                'year' => (int) $row['year'],
+                'volume_value' => (float) $row['volume_value'],
+                'volume_unit' => (string) $row['volume_unit'],
+            ];
+        }
+    }
+    $operations = [];
+    foreach ($opRows as $row) {
+        $opId = (int) $row['id'];
+        $operations[] = [
+            'id' => $opId,
+            'project_id' => (int) $row['project_id'],
+            'project_client' => (string) $row['project_client'],
+            'project_name' => (string) $row['project_name'],
+            'machine_internal' => $row['machine_internal'],
+            'phase_name' => (string) $row['phase_name'],
+            'volume_value' => (float) $row['volume_value'],
+            'volume_unit' => (string) $row['volume_unit'],
+            'is_set' => (int) $row['is_set'],
+            'has_children' => (int) $row['has_children'],
+            'volumes' => $opVolumes[$opId] ?? [],
+        ];
+    }
+
+    $sets = [];
+    $setStmt = $pdo->prepare(
+        'SELECT o.id AS operation_id, pr.client AS project_client, pr.name AS project_name,
+                m.internal_number AS machine_internal, ph.name AS phase_name
+         FROM operation_set_members sm
+         JOIN parts pt ON pt.id = sm.part_id
+         JOIN operations o ON o.id = sm.operation_id
+         JOIN parts owner ON owner.id = o.part_id
+         JOIN projects pr ON pr.id = o.project_id
+         JOIN machines m ON m.id = o.machine_id
+         JOIN process_phases ph ON ph.id = o.phase_id
+         WHERE pt.designation_id = ?
+           AND (owner.designation_id IS NULL OR owner.designation_id <> ?)
+         ORDER BY LOWER(pr.name), o.id'
+    );
+    $setStmt->execute([$id, $id]);
+    foreach ($setStmt as $row) {
+        $sets[] = [
+            'operation_id' => (int) $row['operation_id'],
+            'project_client' => (string) $row['project_client'],
+            'project_name' => (string) $row['project_name'],
+            'machine_internal' => $row['machine_internal'],
+            'phase_name' => (string) $row['phase_name'],
+        ];
+    }
+
+    return ['projects' => $projects, 'operations' => $operations, 'sets' => $sets];
+}
+
+/** @param list<int> $partIds @return array<int, list<array{year:int, volume_value:float, volume_unit:string}>> */
+function designation_preview_part_volumes(PDO $pdo, string $table, array $partIds): array
+{
+    if ($partIds === [] || !in_array($table, ['part_volume_by_year', 'part_volume_contract_by_year'], true)) {
+        return [];
+    }
+    $marks = implode(',', array_fill(0, count($partIds), '?'));
+    $stmt = $pdo->prepare("SELECT part_id, year, volume_value, volume_unit FROM $table WHERE part_id IN ($marks) ORDER BY year");
+    $stmt->execute($partIds);
+    $byPart = [];
+    foreach ($stmt as $row) {
+        $byPart[(int) $row['part_id']][] = [
+            'year' => (int) $row['year'],
+            'volume_value' => (float) $row['volume_value'],
+            'volume_unit' => (string) $row['volume_unit'],
+        ];
+    }
+    return $byPart;
 }
 
 function machine_types(PDO $pdo): array
@@ -746,7 +894,7 @@ function project_detail(PDO $pdo, int $id): ?array
     }
 
     $partStmt = $pdo->prepare(
-        'SELECT pt.*, pd.sap_number AS detail_sap_number, pd.alias AS detail_alias, pd.free_text AS detail_free_text
+        'SELECT pt.*, pd.sap_number AS detail_sap_number, pd.alias AS detail_alias, pd.free_text AS detail_free_text, COALESCE(pd.status, \'active\') AS detail_status
          FROM parts pt
          LEFT JOIN part_designations pd ON pd.id = pt.designation_id
          WHERE pt.project_id = ?
@@ -780,6 +928,7 @@ function project_detail(PDO $pdo, int $id): ?array
                 'sap_number' => $part['detail_sap_number'],
                 'alias' => $part['detail_alias'],
                 'free_text' => $part['detail_free_text'],
+                'status' => $part['detail_status'] === 'inactive' ? 'inactive' : 'active',
             ]
             : null;
         $partRows[] = $part;
@@ -946,7 +1095,7 @@ function machine_active_project_operations(PDO $pdo, int $id): ?array
     $count = $pdo->prepare(
         "SELECT COUNT(*) FROM operations o
          INNER JOIN projects p ON p.id = o.project_id
-         WHERE o.machine_id = ? AND p.status = 'active' AND COALESCE(o.is_active, 1) = 1"
+         WHERE o.machine_id = ? AND p.status = 'active' AND COALESCE(o.is_active, 1) = 1 AND COALESCE((SELECT dd.status FROM parts pp JOIN part_designations dd ON dd.id = pp.designation_id WHERE pp.id = o.part_id), 'active') = 'active'"
     );
     $count->execute([$id]);
     $projects = $pdo->prepare(
@@ -1434,12 +1583,24 @@ function handle_reads(string $method, string $path): bool
         '/capacity/calculator/sop-eop-markers' => 'calculator.view',
         '/capacity/calculator' => 'calculator.view',
     ];
-    if ($projectRoute === '' && $machineRoute === '' && $capacityMachineId === 0 && !array_key_exists($path, $routes)) {
+    $designationPreviewId = 0;
+    if (preg_match('#^/settings/designations/(\d+)/delete-preview$#', $path, $match) === 1) {
+        $designationPreviewId = (int) $match[1];
+    }
+    if ($projectRoute === '' && $machineRoute === '' && $capacityMachineId === 0 && $designationPreviewId === 0 && !array_key_exists($path, $routes)) {
         return false;
     }
 
     $pdo = open_database();
     bootstrap_admin($pdo);
+    if ($designationPreviewId > 0) {
+        require_permission($pdo, 'designations.delete');
+        $preview = designation_delete_preview($pdo, $designationPreviewId);
+        if ($preview === null) {
+            json_response(404, ['error' => 'Not found']);
+        }
+        json_response(200, $preview);
+    }
     if ($capacityMachineId > 0) {
         require_permission($pdo, 'calculator.view');
         $machine = calculator_one_machine($pdo, $capacityMachineId);

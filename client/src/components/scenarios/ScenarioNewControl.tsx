@@ -43,6 +43,9 @@ export default function ScenarioNewControl({ buttonStyle, className, onCreated, 
   const [useCallOffVolumes, setUseCallOffVolumes] = useState(false);
   const [confidential, setConfidential] = useState(false);
   const [sourceCallOffId, setSourceCallOffId] = useState<number | ''>('');
+  const [compareEnabled, setCompareEnabled] = useState(false);
+  const [compareTarget, setCompareTarget] = useState<'live' | 'scenario'>('scenario');
+  const [compareScenarioId, setCompareScenarioId] = useState<number | ''>('');
   const [activeForSourcePicker, setActiveForSourcePicker] = useState<ScenarioRow[]>([]);
   const [callOffComparisons, setCallOffComparisons] = useState<CallOffRow[]>([]);
   const [saving, setSaving] = useState(false);
@@ -77,6 +80,9 @@ export default function ScenarioNewControl({ buttonStyle, className, onCreated, 
     setUseCallOffVolumes(false);
     setConfidential(false);
     setSourceCallOffId('');
+    setCompareEnabled(false);
+    setCompareTarget('scenario');
+    setCompareScenarioId('');
     setOpen(true);
   };
 
@@ -111,6 +117,24 @@ export default function ScenarioNewControl({ buttonStyle, className, onCreated, 
         return;
       }
     }
+    if (compareEnabled) {
+      if (compareTarget === 'live') {
+        if (baseMode === 'live') {
+          setError(t('scenarioCompare.errSameLive'));
+          return;
+        }
+      } else {
+        const cid = Number(compareScenarioId);
+        if (!Number.isFinite(cid) || cid <= 0) {
+          setError(t('scenarioCompare.errPickScenario'));
+          return;
+        }
+        if (baseMode === 'scenario' && Number(sourceScenarioId) === cid) {
+          setError(t('scenarioCompare.errSameScenario'));
+          return;
+        }
+      }
+    }
     setSaving(true);
     setError('');
     api.scenarios
@@ -119,6 +143,8 @@ export default function ScenarioNewControl({ buttonStyle, className, onCreated, 
         scenario_scope,
         sourceScenarioId: baseMode === 'scenario' && sourceScenarioId !== '' ? Number(sourceScenarioId) : null,
         sourceCallOffComparisonId: useCallOffVolumes && sourceCallOffId !== '' ? Number(sourceCallOffId) : null,
+        compareMode: compareEnabled ? compareTarget : null,
+        compareScenarioId: compareEnabled && compareTarget === 'scenario' && compareScenarioId !== '' ? Number(compareScenarioId) : null,
         confidential: canConfidential && confidential,
       })
       .then((row) => {
@@ -166,7 +192,7 @@ export default function ScenarioNewControl({ buttonStyle, className, onCreated, 
         >
           <div
             onMouseDown={(e) => e.stopPropagation()}
-            style={{ background: 'white', padding: '1.5rem', borderRadius: 8, minWidth: 400, maxWidth: '96vw' }}
+            style={{ background: 'white', padding: '1.5rem', borderRadius: 8, minWidth: 400, maxWidth: '96vw', maxHeight: '92vh', overflowY: 'auto' }}
           >
             <h2 style={{ marginTop: 0, color: accent }}>{t('scenarios.new')}</h2>
             <section style={{ marginBottom: 14 }}>
@@ -235,6 +261,49 @@ export default function ScenarioNewControl({ buttonStyle, className, onCreated, 
                         </option>
                       ))}
                     </SearchableSelect>
+                  )}
+                </div>
+              )}
+            </section>
+            <section style={{ marginBottom: 16, paddingTop: 14, borderTop: '1px solid #e0e0e0' }}>
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={compareEnabled}
+                  onChange={(e) => {
+                    setCompareEnabled(e.target.checked);
+                    if (!e.target.checked) setCompareScenarioId('');
+                  }}
+                  style={{ marginTop: 3 }}
+                />
+                <span style={{ fontWeight: 600 }}>{t('scenarioCompare.checkbox')}</span>
+              </label>
+              {compareEnabled && (
+                <div style={{ marginTop: 8, marginLeft: 24 }}>
+                  <p style={{ margin: '0 0 8px', fontSize: 13, color: '#666', lineHeight: 1.4 }}>{t('scenarioCompare.hint')}</p>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                    <input type="radio" name="scenario-compare-target" checked={compareTarget === 'live'} onChange={() => setCompareTarget('live')} />
+                    {t('scenarioCompare.targetLive')}
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <input type="radio" name="scenario-compare-target" checked={compareTarget === 'scenario'} onChange={() => setCompareTarget('scenario')} />
+                    {t('scenarioCompare.targetScenario')}
+                  </label>
+                  {compareTarget === 'scenario' && (
+                    <div style={{ marginTop: 8, marginLeft: 24 }}>
+                      <SearchableSelect
+                        value={compareScenarioId === '' ? '' : String(compareScenarioId)}
+                        onChange={(e) => setCompareScenarioId(e.target.value === '' ? '' : Number(e.target.value))}
+                        style={{ width: '100%', maxWidth: 360, padding: 6 }}
+                      >
+                        <option value="">{t('scenarioCompare.pickScenario')}</option>
+                        {activeForSourcePicker.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name} (#{s.id})
+                          </option>
+                        ))}
+                      </SearchableSelect>
+                    </div>
                   )}
                 </div>
               )}
