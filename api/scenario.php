@@ -396,9 +396,13 @@ function scenario_public_row(array $row): array
         'updated_at' => $row['updated_at'] ?? null,
         'archived_at' => $row['archived_at'] ?? null,
         'is_confidential' => (int) ($row['is_confidential'] ?? 0),
-        'compare_mode' => in_array((string) ($row['compare_mode'] ?? ''), ['live', 'scenario'], true) ? (string) $row['compare_mode'] : null,
+        'compare_mode' => in_array((string) ($row['compare_mode'] ?? ''), ['live', 'scenario', 'calloff'], true) ? (string) $row['compare_mode'] : null,
         'compare_scenario_id' => isset($row['compare_scenario_id']) && $row['compare_scenario_id'] !== null ? (int) $row['compare_scenario_id'] : null,
         'compare_scenario_name' => $row['compare_scenario_name'] ?? null,
+        'base_call_off_comparison_id' => isset($row['base_call_off_comparison_id']) && $row['base_call_off_comparison_id'] !== null ? (int) $row['base_call_off_comparison_id'] : null,
+        'base_call_off_name' => $row['base_call_off_name'] ?? null,
+        'compare_call_off_comparison_id' => isset($row['compare_call_off_comparison_id']) && $row['compare_call_off_comparison_id'] !== null ? (int) $row['compare_call_off_comparison_id'] : null,
+        'compare_call_off_name' => $row['compare_call_off_name'] ?? null,
         'is_auto' => (int) ($row['is_auto'] ?? 0),
     ];
 }
@@ -408,11 +412,14 @@ function scenario_list(PDO $pdo): void
     scenario_freeze_legacy_baseline_materials($pdo);
     $auth = require_permission($pdo, 'scenarios.view');
     $archived = ($_GET['archived'] ?? '') === '1' || strtolower((string) ($_GET['archived'] ?? '')) === 'true';
-    $sql = 'SELECT s.*, ps.name AS source_scenario_name, co.name AS source_call_off_name, cs.name AS compare_scenario_name
+    $sql = 'SELECT s.*, ps.name AS source_scenario_name, co.name AS source_call_off_name, cs.name AS compare_scenario_name,
+                   bco.name AS base_call_off_name, cco.name AS compare_call_off_name
             FROM scenarios s
             LEFT JOIN scenarios ps ON ps.id = s.source_scenario_id
             LEFT JOIN scenarios cs ON cs.id = s.compare_scenario_id
             LEFT JOIN call_off_comparisons co ON co.id = s.source_call_off_comparison_id
+            LEFT JOIN call_off_comparisons bco ON bco.id = s.base_call_off_comparison_id
+            LEFT JOIN call_off_comparisons cco ON cco.id = s.compare_call_off_comparison_id
             WHERE ' . ($archived ? 's.archived_at IS NOT NULL' : 's.archived_at IS NULL') . '
             ORDER BY ' . ($archived ? 's.archived_at DESC, s.created_at DESC' : 's.created_at DESC');
     $rows = [];
@@ -432,6 +439,15 @@ function scenario_with_compare_name(PDO $pdo, array $row): array
     if ($compareId > 0 && !isset($row['compare_scenario_name'])) {
         $other = scenario_row($pdo, $compareId);
         $row['compare_scenario_name'] = $other['name'] ?? null;
+    }
+    $names = $pdo->prepare('SELECT name FROM call_off_comparisons WHERE id = ?');
+    foreach (['base_call_off_comparison_id' => 'base_call_off_name', 'compare_call_off_comparison_id' => 'compare_call_off_name'] as $idKey => $nameKey) {
+        $coId = (int) ($row[$idKey] ?? 0);
+        if ($coId > 0 && !isset($row[$nameKey])) {
+            $names->execute([$coId]);
+            $found = $names->fetchColumn();
+            $row[$nameKey] = $found !== false ? (string) $found : null;
+        }
     }
     return $row;
 }
@@ -468,9 +484,28 @@ function scenario_create(PDO $pdo): void
     $callOffId = is_numeric($body['sourceCallOffComparisonId'] ?? null) ? (int) $body['sourceCallOffComparisonId'] : 0;
     $compareMode = strtolower(trim((string) ($body['compareMode'] ?? '')));
     $compareScenarioId = is_numeric($body['compareScenarioId'] ?? null) ? (int) $body['compareScenarioId'] : 0;
-    if (!in_array($compareMode, ['live', 'scenario'], true)) {
+    $baseCallOffId = is_numeric($body['baseCallOffComparisonId'] ?? null) ? (int) $body['baseCallOffComparisonId'] : 0;
+    $compareCallOffId = is_numeric($body['compareCallOffComparisonId'] ?? null) ? (int) $body['compareCallOffComparisonId'] : 0;
+    if (!in_array($compareMode, ['live', 'scenario', 'calloff'], true)) {
         $compareMode = '';
         $compareScenarioId = 0;
+    }
+    if ($compareMode !== 'calloff') {
+        $compareCallOffId = 0;
+    }
+    if ($baseCallOffId > 0) {
+        // Punkt wyjścia = lista Call offs: to zawsze porównanie (wersja A = Call offs, wersja B = produkcja / scenariusz / inne Call offs).
+        if ($compareMode === '') {
+            json_response(400, ['error' => 'Punkt wyjścia z listy Call offs wymaga wskazania wersji do porównania.']);
+        }
+        if ($sourceId > 0 || $callOffId > 0) {
+            json_response(400, ['error' => 'Punkt wyjścia z listy Call offs nie łączy się z kopią scenariusza ani z wolumenami Call offs.']);
+        }
+        if ($compareMode === 'calloff' && $compareCallOffId === $baseCallOffId) {
+            json_response(400, ['error' => 'Do porównania wybierz inną listę Call offs niż punkt wyjścia.']);
+        }
+    } elseif ($compareMode === 'calloff') {
+        json_response(400, ['error' => 'Porównanie z listą Call offs jest dostępne tylko dla punktu wyjścia z Call offs.']);
     }
     $confidential = ($body['confidential'] ?? false) === true || ($body['confidential'] ?? '') === 1 || strtolower((string) ($body['confidential'] ?? '')) === 'true';
     if ($confidential && !scenario_can_view_confidential($auth)) {
@@ -483,6 +518,9 @@ function scenario_create(PDO $pdo): void
         $parent = scenario_row($pdo, $sourceId);
         if (!$parent) {
             json_response(404, ['error' => 'Nie znaleziono scenariusza źródłowego']);
+        }
+        if (($compareMode !== '' || $callOffId > 0) && (string) ($parent['compare_mode'] ?? '') !== '') {
+            json_response(400, ['error' => 'W porównaniu nie można wybrać scenariusza, który sam jest porównaniem.']);
         }
         $bundle = scenario_decode((string) $parent['snapshot']);
     } else {
@@ -505,19 +543,40 @@ function scenario_create(PDO $pdo): void
         if ($compareScenarioId <= 0 || scenario_hidden($pdo, $auth, $compareScenarioId) || !scenario_row($pdo, $compareScenarioId)) {
             json_response(400, ['error' => 'Nie znaleziono scenariusza wybranego do porównania.']);
         }
+        $compareRow = scenario_row($pdo, $compareScenarioId);
+        if ($compareRow && (string) ($compareRow['compare_mode'] ?? '') !== '') {
+            json_response(400, ['error' => 'W porównaniu nie można wybrać scenariusza, który sam jest porównaniem.']);
+        }
         if ($sourceId > 0 && $sourceId === $compareScenarioId) {
             json_response(400, ['error' => 'Do porównania wybierz inny scenariusz niż punkt wyjścia.']);
         }
     } elseif ($compareMode === 'live') {
         $compareScenarioId = 0;
-        if ($sourceId === 0) {
+        if ($sourceId === 0 && $baseCallOffId === 0) {
             json_response(400, ['error' => 'Punkt wyjścia i porównanie to ta sama wersja produkcyjna — wybierz scenariusz jako punkt wyjścia lub jako porównanie.']);
         }
+    } elseif ($compareMode === 'calloff') {
+        $compareScenarioId = 0;
+    }
+    foreach (array_filter([$baseCallOffId, $compareCallOffId]) as $coId) {
+        $cmp = $pdo->prepare('SELECT id FROM call_off_comparisons WHERE id = ?');
+        $cmp->execute([$coId]);
+        if (!$cmp->fetch()) {
+            json_response(400, ['error' => 'Nie znaleziono porównania Call off']);
+        }
+        $count = $pdo->prepare('SELECT COUNT(*) FROM call_off_volumes WHERE comparison_id = ?');
+        $count->execute([$coId]);
+        if ((int) $count->fetchColumn() === 0) {
+            json_response(400, ['error' => 'Wybrane porównanie Call off nie ma zaimportowanych wolumenów.']);
+        }
+    }
+    if ($compareMode === 'calloff' && $compareCallOffId <= 0) {
+        json_response(400, ['error' => 'Nie znaleziono porównania Call off']);
     }
     $now = date('Y-m-d H:i:s');
     $pdo->prepare(
-        'INSERT INTO scenarios (name, created_at, snapshot, scenario_scope, source_scenario_id, source_call_off_comparison_id, is_confidential, updated_at, compare_mode, compare_scenario_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO scenarios (name, created_at, snapshot, scenario_scope, source_scenario_id, source_call_off_comparison_id, is_confidential, updated_at, compare_mode, compare_scenario_id, base_call_off_comparison_id, compare_call_off_comparison_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )->execute([
         $name,
         $now,
@@ -529,6 +588,8 @@ function scenario_create(PDO $pdo): void
         $now,
         $compareMode !== '' ? $compareMode : null,
         $compareMode === 'scenario' ? $compareScenarioId : null,
+        $baseCallOffId > 0 ? $baseCallOffId : null,
+        $compareMode === 'calloff' ? $compareCallOffId : null,
     ]);
     scenario_get($pdo, (int) $pdo->lastInsertId());
 }
@@ -584,7 +645,11 @@ function scenario_with_scenario_param(int $scenarioId, callable $fn): mixed
     }
 }
 
-/** Scenariusz-porównanie: zwraca wiersz i id strony B (0 = produkcja). */
+/**
+ * Scenariusz-porównanie: zwraca wiersz oraz opis obu stron.
+ * Wersja A = scenariusz (lub — gdy ustawiono base_call_off_comparison_id — lista Call offs liczona na jego strukturze).
+ * Wersja B = produkcja (target_id 0), inny scenariusz albo lista Call offs.
+ */
 function scenario_compare_context(PDO $pdo, int $id): array
 {
     $auth = require_permission($pdo, 'scenarios.view');
@@ -596,10 +661,21 @@ function scenario_compare_context(PDO $pdo, int $id): array
         json_response(404, ['error' => 'Scenariusz nie znaleziony']);
     }
     $mode = (string) ($row['compare_mode'] ?? '');
-    if (!in_array($mode, ['live', 'scenario'], true)) {
+    if (!in_array($mode, ['live', 'scenario', 'calloff'], true)) {
         json_response(400, ['error' => 'Ten scenariusz nie jest porównaniem.']);
     }
+    $callOffName = static function (int $coId) use ($pdo): string {
+        $stmt = $pdo->prepare('SELECT name FROM call_off_comparisons WHERE id = ?');
+        $stmt->execute([$coId]);
+        $found = $stmt->fetchColumn();
+        if ($found === false) {
+            json_response(404, ['error' => 'Porównanie Call offs użyte w scenariuszu zostało usunięte.']);
+        }
+        return (string) $found;
+    };
+    $baseCallOffId = (int) ($row['base_call_off_comparison_id'] ?? 0);
     $targetId = 0;
+    $targetCallOffId = 0;
     $targetName = 'Wersja produkcyjna';
     if ($mode === 'scenario') {
         $targetId = (int) ($row['compare_scenario_id'] ?? 0);
@@ -608,8 +684,28 @@ function scenario_compare_context(PDO $pdo, int $id): array
             json_response(404, ['error' => 'Scenariusz użyty do porównania został usunięty lub jest niedostępny.']);
         }
         $targetName = (string) $target['name'];
+    } elseif ($mode === 'calloff') {
+        $targetCallOffId = (int) ($row['compare_call_off_comparison_id'] ?? 0);
+        if ($targetCallOffId <= 0) {
+            json_response(404, ['error' => 'Porównanie Call offs użyte w scenariuszu zostało usunięte.']);
+        }
+        $targetName = $callOffName($targetCallOffId);
     }
-    return ['row' => $row, 'target_id' => $targetId, 'target_name' => $targetName];
+    $baseName = null;
+    if ($baseCallOffId > 0) {
+        $baseName = $callOffName($baseCallOffId);
+    }
+    if ($baseCallOffId > 0 || $targetCallOffId > 0) {
+        require_permission($pdo, 'call_offs.view');
+    }
+    return [
+        'row' => $row,
+        'target_id' => $targetId,
+        'target_name' => $targetName,
+        'target_call_off_id' => $targetCallOffId,
+        'base_call_off_id' => $baseCallOffId,
+        'base_name' => $baseName,
+    ];
 }
 
 function scenario_compare_meta(array $ctx): array
@@ -617,17 +713,93 @@ function scenario_compare_meta(array $ctx): array
     return [
         'compare_mode' => (string) $ctx['row']['compare_mode'],
         'compare_scenario_id' => $ctx['target_id'] > 0 ? $ctx['target_id'] : null,
+        'compare_call_off_comparison_id' => $ctx['target_call_off_id'] > 0 ? $ctx['target_call_off_id'] : null,
+        'base_call_off_comparison_id' => $ctx['base_call_off_id'] > 0 ? $ctx['base_call_off_id'] : null,
         'compare_name' => $ctx['target_name'],
-        'scenario_name' => (string) $ctx['row']['name'],
+        'scenario_name' => $ctx['base_name'] ?? (string) $ctx['row']['name'],
     ];
 }
 
-/** Kalkulator scenariusza (A) z dołożonym obciążeniem strony B w polach call_off_* (dwa kafelki jak w Call offs). */
+/** Komórki roczne Call offs (pola call_off_*) „awansowane” na pola bazowe — lista Call offs jako pełnoprawna strona porównania. */
+function scenario_promote_calloff_years(array $payload): array
+{
+    foreach ($payload['machines'] as &$machine) {
+        foreach ($machine['years'] as &$cell) {
+            $load = (int) ($cell['call_off_load_percent'] ?? 0);
+            $availability = (float) ($cell['availability_sec_per_week'] ?? 0);
+            $cell['load_percent'] = $load;
+            $cell['required_sec_per_week'] = (int) round($availability * $load / 100);
+            $rows = $cell['call_off_detail_breakdown'] ?? [];
+            $total = 0.0;
+            foreach ($rows as $item) {
+                $total += (float) ($item['contribution_percent'] ?? 0);
+            }
+            foreach ($rows as &$item) {
+                $item['share_percent'] = $total > 0 ? round(((float) ($item['contribution_percent'] ?? 0) / $total) * 10000) / 100 : 0;
+                $item['badge_label'] = $item['badge_label'] ?? '';
+            }
+            unset($item);
+            $cell['detail_breakdown'] = $rows;
+            $cell['alternative_border'] = 'none';
+            $cell['status_badges'] = [];
+            $cell['has_rfq'] = false;
+            if (isset($cell['material_breakdown']) || !empty($cell['call_off_material_breakdown'])) {
+                $cell['material_breakdown'] = $cell['call_off_material_breakdown'] ?? [];
+            }
+        }
+        unset($cell);
+    }
+    unset($machine);
+    return $payload;
+}
+
+/** To samo dla rozbicia miesiąc / tydzień. */
+function scenario_promote_calloff_period(array $payload): array
+{
+    foreach ($payload['machines'] as &$machine) {
+        foreach ($machine['months'] as &$month) {
+            foreach ($month['weeks'] as &$week) {
+                $week['load_percent'] = (float) ($week['call_off_load_percent'] ?? 0);
+                $week['detail_breakdown'] = $week['call_off_detail_breakdown'] ?? [];
+                $week['material_breakdown'] = $week['call_off_material_breakdown'] ?? [];
+            }
+            unset($week);
+            $month['load_percent'] = (float) ($month['call_off_load_percent'] ?? 0);
+            $month['detail_breakdown'] = $month['call_off_detail_breakdown'] ?? [];
+            $month['material_breakdown'] = $month['call_off_material_breakdown'] ?? [];
+        }
+        unset($month);
+    }
+    unset($machine);
+    return $payload;
+}
+
+/**
+ * Payload jednej ze stron porównania.
+ * $side: 'a' (wersja A) albo 'b' (wersja B); $kind: 'calculator' albo 'period'.
+ * Strony „Call offs” są liczone na strukturze (operacjach) scenariusza $id, tak jak widok scenariusza z Call offs.
+ */
+function scenario_compare_side_payload(PDO $pdo, array $ctx, int $id, string $side, string $kind): array
+{
+    $callOffId = $side === 'a' ? $ctx['base_call_off_id'] : $ctx['target_call_off_id'];
+    if ($callOffId > 0) {
+        return scenario_with_scenario_param($id, static function () use ($pdo, $callOffId, $kind): array {
+            if ($kind === 'period') {
+                return scenario_promote_calloff_period(calloff_period_payload($pdo, $callOffId));
+            }
+            return scenario_promote_calloff_years(calloff_calculator_payload($pdo, $callOffId));
+        });
+    }
+    $scenarioId = $side === 'a' ? $id : $ctx['target_id'];
+    return scenario_with_scenario_param($scenarioId, static fn(): array => $kind === 'period' ? calculator_period_breakdown($pdo) : calculator_payload($pdo));
+}
+
+/** Kalkulator wersji A z dołożonym obciążeniem wersji B w polach call_off_* (dwa kafelki jak w Call offs). */
 function scenario_compare_calculator(PDO $pdo, int $id): void
 {
     $ctx = scenario_compare_context($pdo, $id);
-    $a = scenario_with_scenario_param($id, static fn(): array => calculator_payload($pdo));
-    $b = scenario_with_scenario_param($ctx['target_id'], static fn(): array => calculator_payload($pdo));
+    $a = scenario_compare_side_payload($pdo, $ctx, $id, 'a', 'calculator');
+    $b = scenario_compare_side_payload($pdo, $ctx, $id, 'b', 'calculator');
     $byMachine = [];
     foreach ($b['machines'] as $machine) {
         $byMachine[(int) $machine['machine_id']] = $machine;
@@ -651,12 +823,12 @@ function scenario_compare_calculator(PDO $pdo, int $id): void
     json_response(200, $a);
 }
 
-/** Rozbicie na miesiące/tygodnie scenariusza (A) z polami call_off_* ze strony B. */
+/** Rozbicie na miesiące/tygodnie wersji A z polami call_off_* z wersji B. */
 function scenario_compare_period(PDO $pdo, int $id): void
 {
     $ctx = scenario_compare_context($pdo, $id);
-    $a = scenario_with_scenario_param($id, static fn(): array => calculator_period_breakdown($pdo));
-    $b = scenario_with_scenario_param($ctx['target_id'], static fn(): array => calculator_period_breakdown($pdo));
+    $a = scenario_compare_side_payload($pdo, $ctx, $id, 'a', 'period');
+    $b = scenario_compare_side_payload($pdo, $ctx, $id, 'b', 'period');
     $byMachine = [];
     foreach ($b['machines'] as $machine) {
         $byMachine[(int) $machine['machine_id']] = $machine;

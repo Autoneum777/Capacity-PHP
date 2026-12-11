@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { api, type SonarImportReportRow } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import SortableTh from '../components/SortableTh';
@@ -35,6 +35,8 @@ type SortCol = 'date' | 'project' | 'file' | 'location' | 'size' | 'author' | 's
 
 export default function AdminAttachments() {
   const { t } = useI18n();
+  const location = useLocation();
+  const [batchOpen, setBatchOpen] = useState<Record<string, boolean>>({});
   const { hasPermission } = useAuth();
   const [sonarReports, setSonarReports] = useState<SonarImportReportRow[]>([]);
   const [sonarError, setSonarError] = useState<string | null>(null);
@@ -78,6 +80,26 @@ export default function AdminAttachments() {
   useEffect(() => {
     load();
   }, []);
+
+  /** Raporty SONAR pogrupowane wg wgrania (batch); najnowsze wgranie na górze, pliki w kolejności zapisu. */
+  const sonarBatches = useMemo(() => {
+    const groups = new Map<string, SonarImportReportRow[]>();
+    for (const r of sonarReports) {
+      const key = r.batch || `id-${r.id}`;
+      const list = groups.get(key);
+      if (list) list.push(r);
+      else groups.set(key, [r]);
+    }
+    return Array.from(groups.entries())
+      .map(([batch, reports]) => ({ batch, reports: [...reports].sort((a, b) => a.id - b.id) }))
+      .sort((a, b) => b.reports[0].id - a.reports[0].id);
+  }, [sonarReports]);
+
+  useEffect(() => {
+    if (!location.hash || sonarBatches.length === 0) return;
+    const el = document.getElementById(location.hash.slice(1));
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [location.hash, sonarBatches]);
 
   const filtered = useMemo(() => {
     const q = text.trim().toLowerCase();
@@ -249,11 +271,57 @@ export default function AdminAttachments() {
       {sonarReports.length === 0 ? (
         <p style={{ color: '#666' }}>{t('scenarioCompare.reportsEmpty')}</p>
       ) : (
-        <div style={{ overflowX: 'auto', background: '#fff', borderRadius: 8, boxShadow: '0 1px 3px rgba(0,0,0,0.08)' }}>
+        sonarBatches.map((group, index) => {
+        const highlighted = location.hash === `#sonar-batch-${group.batch}`;
+        const first = group.reports[0];
+        // Domyślnie rozwinięte tylko najnowsze wgranie (i to wskazane linkiem); ręczna zmiana ma pierwszeństwo.
+        const open = batchOpen[group.batch] ?? (index === 0 || highlighted);
+        return (
+        <div
+          key={group.batch}
+          id={`sonar-batch-${group.batch}`}
+          style={{
+            overflowX: 'auto',
+            background: '#fff',
+            borderRadius: 8,
+            boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
+            marginBottom: '1rem',
+            border: highlighted ? '2px solid #00838f' : '2px solid transparent',
+          }}
+        >
+          <div
+            role="button"
+            tabIndex={0}
+            aria-expanded={open}
+            onClick={() => setBatchOpen((prev) => ({ ...prev, [group.batch]: !open }))}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setBatchOpen((prev) => ({ ...prev, [group.batch]: !open }));
+              }
+            }}
+            style={{
+              padding: '0.65rem 0.75rem',
+              background: highlighted ? '#e0f7fa' : '#eef3ee',
+              borderBottom: open ? '1px solid #e0e0e0' : 'none',
+              cursor: 'pointer',
+              userSelect: 'none',
+            }}
+          >
+            <span style={{ display: 'inline-block', width: 18, color: '#555' }}>{open ? '▼' : '▶'}</span>
+            <strong>
+              {t('scenarioCompare.batchTitle', {
+                date: first?.created_at ? new Date(first.created_at.replace(' ', 'T')).toLocaleString() : group.batch,
+              })}
+            </strong>
+            <span style={{ marginLeft: 12, fontSize: 12, color: '#555' }}>
+              {t('scenarioCompare.batchMeta', { author: first?.created_by || '—', count: group.reports.length })}
+            </span>
+          </div>
+          {open ? (
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
             <thead>
               <tr style={{ background: '#f5f5f5', textAlign: 'left' }}>
-                <th style={{ padding: '0.65rem 0.75rem' }}>{t('scenarioCompare.colDate')}</th>
                 <th style={{ padding: '0.65rem 0.75rem' }}>{t('scenarioCompare.colKind')}</th>
                 <th style={{ padding: '0.65rem 0.75rem' }}>{t('scenarioCompare.colFile')}</th>
                 <th style={{ padding: '0.65rem 0.75rem' }}>{t('scenarioCompare.colSize')}</th>
@@ -262,11 +330,8 @@ export default function AdminAttachments() {
               </tr>
             </thead>
             <tbody>
-              {sonarReports.map((r) => (
+              {group.reports.map((r) => (
                 <tr key={r.id} style={{ borderTop: '1px solid #eee' }}>
-                  <td style={{ padding: '0.65rem 0.75rem', whiteSpace: 'nowrap', verticalAlign: 'top' }}>
-                    {r.created_at ? new Date(r.created_at.replace(' ', 'T')).toLocaleString() : '—'}
-                  </td>
                   <td style={{ padding: '0.65rem 0.75rem', verticalAlign: 'top' }}>
                     <div style={{ fontWeight: 600 }}>{r.kind_label}</div>
                     {r.description ? <div style={{ marginTop: 4, color: '#666', fontSize: 12 }}>{r.description}</div> : null}
@@ -313,7 +378,10 @@ export default function AdminAttachments() {
               ))}
             </tbody>
           </table>
+          ) : null}
         </div>
+        );
+        })
       )}
     </div>
   );

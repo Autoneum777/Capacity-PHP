@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../api/client';
 import SearchableSelect from '../SearchableSelect';
@@ -10,6 +11,7 @@ import { DEFAULT_WORKSPACE_THEMES, workspaceThemesFromVisualSettings } from '../
 type ScenarioRow = {
   id: number;
   name: string;
+  compare_mode?: 'live' | 'scenario' | 'calloff' | null;
 };
 
 type CallOffRow = {
@@ -38,13 +40,16 @@ export default function ScenarioNewControl({ buttonStyle, className, onCreated, 
   const [open, setOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newScope, setNewScope] = useState('');
-  const [baseMode, setBaseMode] = useState<'live' | 'scenario'>('live');
+  const [baseMode, setBaseMode] = useState<'live' | 'scenario' | 'calloff'>('live');
   const [sourceScenarioId, setSourceScenarioId] = useState<number | ''>('');
-  const [useCallOffVolumes, setUseCallOffVolumes] = useState(false);
+  /** Punkt wyjścia = lista Call offs (wersja A); wersja B wybierana w sekcji porównania. */
+  const [baseCallOffId, setBaseCallOffId] = useState<number | ''>('');
+  const [compareCallOffId, setCompareCallOffId] = useState<number | ''>('');
   const [confidential, setConfidential] = useState(false);
   const [sourceCallOffId, setSourceCallOffId] = useState<number | ''>('');
   const [compareEnabled, setCompareEnabled] = useState(false);
-  const [compareTarget, setCompareTarget] = useState<'live' | 'scenario'>('scenario');
+  /** Wersja B porównania: produkcja, inny scenariusz albo lista porównań Call offs (zawsze najwyżej dwa źródła: A i B). */
+  const [compareTarget, setCompareTarget] = useState<'live' | 'scenario' | 'calloff'>('scenario');
   const [compareScenarioId, setCompareScenarioId] = useState<number | ''>('');
   const [activeForSourcePicker, setActiveForSourcePicker] = useState<ScenarioRow[]>([]);
   const [callOffComparisons, setCallOffComparisons] = useState<CallOffRow[]>([]);
@@ -77,7 +82,8 @@ export default function ScenarioNewControl({ buttonStyle, className, onCreated, 
     setNewScope('');
     setBaseMode('live');
     setSourceScenarioId('');
-    setUseCallOffVolumes(false);
+    setBaseCallOffId('');
+    setCompareCallOffId('');
     setConfidential(false);
     setSourceCallOffId('');
     setCompareEnabled(false);
@@ -90,6 +96,51 @@ export default function ScenarioNewControl({ buttonStyle, className, onCreated, 
     if (saving) return;
     setOpen(false);
     setError('');
+  };
+
+  /** Rodzaj wybrany na początku: pojedynczy scenariusz (jedno źródło danych) albo porównanie dwóch źródeł. */
+  const compareEffective = compareEnabled;
+
+  /** W porównaniu nie wybieramy scenariuszy, które same są porównaniami. */
+  const pickableScenarios = compareEnabled ? activeForSourcePicker.filter((s) => !s.compare_mode) : activeForSourcePicker;
+
+  const selectKind = (compare: boolean) => {
+    setCompareEnabled(compare);
+    setError('');
+    if (compare) {
+      const isComparison = (id: number | '') => id !== '' && activeForSourcePicker.some((s) => s.id === Number(id) && s.compare_mode);
+      if (isComparison(sourceScenarioId)) setSourceScenarioId('');
+      if (isComparison(compareScenarioId)) setCompareScenarioId('');
+    } else {
+      // Pojedynczy scenariusz: tylko jedno źródło (produkcja albo kopia scenariusza).
+      if (baseMode === 'calloff') setBaseMode('live');
+      setBaseCallOffId('');
+      setCompareScenarioId('');
+      setSourceCallOffId('');
+      setCompareCallOffId('');
+    }
+  };
+
+  const renderCallOffSelect = (value: number | '', onChange: (v: number | '') => void, excludeId?: number | '') => {
+    const options = callOffComparisons.filter((c) => excludeId === undefined || excludeId === '' || c.id !== Number(excludeId));
+    if (callOffComparisons.length === 0) {
+      return <p style={{ margin: 0, color: '#666', fontSize: 13 }}>{t('callOffs.emptyActive')}</p>;
+    }
+    return (
+      <SearchableSelect
+        value={value === '' ? '' : String(value)}
+        onChange={(e) => onChange(e.target.value === '' ? '' : Number(e.target.value))}
+        style={{ width: '100%', maxWidth: 360, padding: 6 }}
+      >
+        <option value="">{t('scenarios.pickCallOff')}</option>
+        {options.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+            {c.source_filename ? ` (${c.source_filename})` : ''}
+          </option>
+        ))}
+      </SearchableSelect>
+    );
   };
 
   const handleCreate = () => {
@@ -110,15 +161,25 @@ export default function ScenarioNewControl({ buttonStyle, className, onCreated, 
         return;
       }
     }
-    if (useCallOffVolumes) {
-      const cid = Number(sourceCallOffId);
-      if (!Number.isFinite(cid) || cid <= 0) {
-        setError(t('scenarios.errPickCallOff'));
+    if (baseMode === 'calloff') {
+      const bid = Number(baseCallOffId);
+      if (!Number.isFinite(bid) || bid <= 0) {
+        setError(t('scenarioCompare.errPickBaseCallOff'));
         return;
       }
     }
-    if (compareEnabled) {
-      if (compareTarget === 'live') {
+    if (compareEffective) {
+      if (compareTarget === 'calloff') {
+        const cid = Number(baseMode === 'calloff' ? compareCallOffId : sourceCallOffId);
+        if (!Number.isFinite(cid) || cid <= 0) {
+          setError(baseMode === 'calloff' ? t('scenarioCompare.errPickTargetCallOff') : t('scenarios.errPickCallOff'));
+          return;
+        }
+        if (baseMode === 'calloff' && cid === Number(baseCallOffId)) {
+          setError(t('scenarioCompare.errSameCallOff'));
+          return;
+        }
+      } else if (compareTarget === 'live') {
         if (baseMode === 'live') {
           setError(t('scenarioCompare.errSameLive'));
           return;
@@ -142,9 +203,13 @@ export default function ScenarioNewControl({ buttonStyle, className, onCreated, 
         name,
         scenario_scope,
         sourceScenarioId: baseMode === 'scenario' && sourceScenarioId !== '' ? Number(sourceScenarioId) : null,
-        sourceCallOffComparisonId: useCallOffVolumes && sourceCallOffId !== '' ? Number(sourceCallOffId) : null,
-        compareMode: compareEnabled ? compareTarget : null,
-        compareScenarioId: compareEnabled && compareTarget === 'scenario' && compareScenarioId !== '' ? Number(compareScenarioId) : null,
+        baseCallOffComparisonId: baseMode === 'calloff' && baseCallOffId !== '' ? Number(baseCallOffId) : null,
+        sourceCallOffComparisonId:
+          baseMode !== 'calloff' && compareEffective && compareTarget === 'calloff' && sourceCallOffId !== '' ? Number(sourceCallOffId) : null,
+        compareMode: compareEffective && (compareTarget !== 'calloff' || baseMode === 'calloff') ? compareTarget : null,
+        compareScenarioId: compareEffective && compareTarget === 'scenario' && compareScenarioId !== '' ? Number(compareScenarioId) : null,
+        compareCallOffComparisonId:
+          baseMode === 'calloff' && compareTarget === 'calloff' && compareCallOffId !== '' ? Number(compareCallOffId) : null,
         confidential: canConfidential && confidential,
       })
       .then((row) => {
@@ -175,8 +240,9 @@ export default function ScenarioNewControl({ buttonStyle, className, onCreated, 
         {t('scenarios.new')}
       </button>
 
-      {open && (
+      {open && createPortal(
         <div
+          data-overlay-portal=""
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) closeModal();
           }}
@@ -196,6 +262,17 @@ export default function ScenarioNewControl({ buttonStyle, className, onCreated, 
           >
             <h2 style={{ marginTop: 0, color: accent }}>{t('scenarios.new')}</h2>
             <section style={{ marginBottom: 14 }}>
+              <label style={{ display: 'block', fontWeight: 600, marginBottom: 8 }}>{t('scenarioCompare.kindLabel')}</label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                <input type="radio" name="scenario-kind" checked={!compareEnabled} onChange={() => selectKind(false)} />
+                {t('scenarioCompare.kindSingle')}
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <input type="radio" name="scenario-kind" checked={compareEnabled} onChange={() => selectKind(true)} />
+                {t('scenarioCompare.kindCompare')}
+              </label>
+            </section>
+            <section style={{ marginBottom: 14, paddingTop: 14, borderTop: '1px solid #e0e0e0' }}>
               <label style={{ display: 'block', fontWeight: 600, marginBottom: 8 }}>{t('scenarios.startingPoint')}</label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
                 <input type="radio" name="scenario-base" checked={baseMode === 'live'} onChange={() => setBaseMode('live')} />
@@ -205,6 +282,23 @@ export default function ScenarioNewControl({ buttonStyle, className, onCreated, 
                 <input type="radio" name="scenario-base" checked={baseMode === 'scenario'} onChange={() => setBaseMode('scenario')} />
                 {t('scenarios.sourceFromScenario')}
               </label>
+              {compareEffective && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+                  <input
+                    type="radio"
+                    name="scenario-base"
+                    checked={baseMode === 'calloff'}
+                    onChange={() => {
+                      setBaseMode('calloff');
+                      setSourceCallOffId('');
+                    }}
+                  />
+                  {t('scenarioCompare.sourceCallOff')}
+                </label>
+              )}
+              {baseMode === 'calloff' && (
+                <div style={{ marginTop: 8, marginLeft: 24 }}>{renderCallOffSelect(baseCallOffId, setBaseCallOffId)}</div>
+              )}
               {baseMode === 'scenario' && (
                 <div style={{ marginTop: 8, marginLeft: 24 }}>
                   <SearchableSelect
@@ -213,7 +307,7 @@ export default function ScenarioNewControl({ buttonStyle, className, onCreated, 
                     style={{ width: '100%', maxWidth: 360, padding: 6 }}
                   >
                     <option value="">{t('scenarios.pickScenario')}</option>
-                    {activeForSourcePicker.map((s) => (
+                    {pickableScenarios.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name} (#{s.id})
                       </option>
@@ -222,65 +316,13 @@ export default function ScenarioNewControl({ buttonStyle, className, onCreated, 
                 </div>
               )}
             </section>
-            <section
-              style={{
-                marginBottom: 16,
-                paddingTop: 14,
-                borderTop: '1px solid #e0e0e0',
-              }}
-            >
-              <label style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>{t('scenarios.volumeSection')}</label>
-              <p style={{ margin: '0 0 10px', fontSize: 13, color: '#666', lineHeight: 1.4 }}>{t('scenarios.volumeSectionHint')}</p>
-              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={useCallOffVolumes}
-                  onChange={(e) => {
-                    setUseCallOffVolumes(e.target.checked);
-                    if (!e.target.checked) setSourceCallOffId('');
-                  }}
-                  style={{ marginTop: 3 }}
-                />
-                <span>{t('scenarios.useCallOffVolumes')}</span>
-              </label>
-              {useCallOffVolumes && (
-                <div style={{ marginTop: 8, marginLeft: 24 }}>
-                  {callOffComparisons.length === 0 ? (
-                    <p style={{ margin: 0, color: '#666', fontSize: 13 }}>{t('callOffs.emptyActive')}</p>
-                  ) : (
-                    <SearchableSelect
-                      value={sourceCallOffId === '' ? '' : String(sourceCallOffId)}
-                      onChange={(e) => setSourceCallOffId(e.target.value === '' ? '' : Number(e.target.value))}
-                      style={{ width: '100%', maxWidth: 360, padding: 6 }}
-                    >
-                      <option value="">{t('scenarios.pickCallOff')}</option>
-                      {callOffComparisons.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                          {c.source_filename ? ` (${c.source_filename})` : ''}
-                        </option>
-                      ))}
-                    </SearchableSelect>
-                  )}
-                </div>
-              )}
-            </section>
             <section style={{ marginBottom: 16, paddingTop: 14, borderTop: '1px solid #e0e0e0' }}>
-              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={compareEnabled}
-                  onChange={(e) => {
-                    setCompareEnabled(e.target.checked);
-                    if (!e.target.checked) setCompareScenarioId('');
-                  }}
-                  style={{ marginTop: 3 }}
-                />
-                <span style={{ fontWeight: 600 }}>{t('scenarioCompare.checkbox')}</span>
-              </label>
-              {compareEnabled && (
-                <div style={{ marginTop: 8, marginLeft: 24 }}>
-                  <p style={{ margin: '0 0 8px', fontSize: 13, color: '#666', lineHeight: 1.4 }}>{t('scenarioCompare.hint')}</p>
+              {compareEffective && (
+                <div>
+                  <div style={{ fontWeight: 600, marginBottom: 8 }}>{t('scenarioCompare.checkbox')}</div>
+                  <p style={{ margin: '0 0 8px', fontSize: 13, color: '#666', lineHeight: 1.4 }}>
+                    {baseMode === 'calloff' ? t('scenarioCompare.baseCallOffHint') : t('scenarioCompare.hint')}
+                  </p>
                   <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
                     <input type="radio" name="scenario-compare-target" checked={compareTarget === 'live'} onChange={() => setCompareTarget('live')} />
                     {t('scenarioCompare.targetLive')}
@@ -297,12 +339,23 @@ export default function ScenarioNewControl({ buttonStyle, className, onCreated, 
                         style={{ width: '100%', maxWidth: 360, padding: 6 }}
                       >
                         <option value="">{t('scenarioCompare.pickScenario')}</option>
-                        {activeForSourcePicker.map((s) => (
+                        {pickableScenarios.map((s) => (
                           <option key={s.id} value={s.id}>
                             {s.name} (#{s.id})
                           </option>
                         ))}
                       </SearchableSelect>
+                    </div>
+                  )}
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+                    <input type="radio" name="scenario-compare-target" checked={compareTarget === 'calloff'} onChange={() => setCompareTarget('calloff')} />
+                    {t('scenarioCompare.targetCallOff')}
+                  </label>
+                  {compareTarget === 'calloff' && (
+                    <div style={{ marginTop: 8, marginLeft: 24 }}>
+                      {baseMode === 'calloff'
+                        ? renderCallOffSelect(compareCallOffId, setCompareCallOffId, baseCallOffId)
+                        : renderCallOffSelect(sourceCallOffId, setSourceCallOffId)}
                     </div>
                   )}
                 </div>
@@ -370,7 +423,8 @@ export default function ScenarioNewControl({ buttonStyle, className, onCreated, 
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );

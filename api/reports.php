@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/data_import.php';
+require_once __DIR__ . '/report_i18n.php';
 
 /*
  * Administracja → Raporty: katalog gotowych raportów (Excel), z których użytkownik zaznacza checkboxami
@@ -111,6 +112,22 @@ function reports_catalog(): array
             'columns' => ['SAP', 'alias', 'opis', 'klient', 'projekt', 'status projektu', 'liczba operacji', 'min gniazd', 'maks gniazd', 'gniazda wg faz'],
             'uses' => ['projects'],
             'build' => 'reports_build_designations_nests_summary',
+        ],
+        'designations_joint' => [
+            'group' => 'designations',
+            'title' => 'Detale: operacje, czas cyklu, gniazda i sety',
+            'description' => 'Jeden wiersz = detal w aktywnej operacji projektu: SAP, klient, statusy, projekt, faza, maszyna, czas cyklu i gniazda. Set (wspólna operacja 2+ detali) daje wiersz dla każdego detalu; kolumna „w secie z innym detalem” pokazuje, czy detal dzieli operację z innym.',
+            'columns' => ['SAP', 'alias', 'opis', 'klient', 'projekt', 'status projektu', 'status detalu', 'faza', 'maszyna', 'czas cyklu [s]', 'gniazda', 'typ operacji', 'w secie z innym detalem', 'detale w secie'],
+            'uses' => ['projects'],
+            'build' => 'reports_build_designations_joint',
+        ],
+        'designations_sets_merged' => [
+            'group' => 'designations',
+            'title' => 'Detale: operacje w jednym wierszu (sety scalone)',
+            'description' => 'Jeden wiersz = operacja. Set (2+ detali w jednej operacji) jest w jednym wierszu: SAP, alias i opis połączone znakiem „+”, czas cyklu i gniazda jako średnia z detali setu (w secie są takie same).',
+            'columns' => ['SAP', 'alias', 'opis', 'klient', 'projekt', 'status projektu', 'status detalu', 'faza', 'maszyna', 'czas cyklu [s]', 'gniazda', 'typ operacji', 'liczba detali'],
+            'uses' => ['projects'],
+            'build' => 'reports_build_designations_sets_merged',
         ],
         'designations_sonar' => [
             'group' => 'designations',
@@ -242,7 +259,7 @@ function reports_num(mixed $value): int|float|string
 
 function reports_part_status(mixed $value): string
 {
-    return (string) $value === 'inactive' ? 'nieaktywny' : 'aktywny';
+    return (string) $value === 'inactive' ? rl('nieaktywny') : rl('aktywny');
 }
 
 function reports_project_filter(PDO $pdo, array $filters, string $col = 'p.status'): string
@@ -284,7 +301,7 @@ function reports_build_machines_list(PDO $pdo, array $f): array
             (string) $r['internal_number'], (string) $r['sap_number'], (string) $r['type'], (string) $r['status'],
             (string) $r['location'], reports_num($r['machine_usage']), reports_num($r['oee_override']),
             $dims === [] ? '' : implode(' × ', array_map('reports_num', $dims)),
-            (int) $r['is_baseline'] === 1 ? 'tak' : '',
+            (int) $r['is_baseline'] === 1 ? rl('tak') : '',
             (int) $r['ops'], (int) $r['projects'],
         ];
     }
@@ -315,7 +332,7 @@ function reports_build_machines_matrix(PDO $pdo, array $f): array
         $line[] = $sum;
         $rows[] = $line;
     }
-    $rows[] = ['RAZEM', $totals['active'], $totals['inactive'], $totals['RFQ'], array_sum($totals)];
+    $rows[] = [rl('RAZEM'), $totals['active'], $totals['inactive'], $totals['RFQ'], array_sum($totals)];
     return ['headers' => ['typ', 'active', 'inactive', 'RFQ', 'razem'], 'rows' => $rows];
 }
 
@@ -484,6 +501,148 @@ function reports_build_designations_nests_summary(PDO $pdo, array $f): array
     return ['headers' => ['sap', 'alias', 'opis', 'klient', 'projekt', 'status_projektu', 'liczba_operacji', 'min_gniazd', 'maks_gniazd', 'gniazda_wg_faz'], 'rows' => $rows];
 }
 
+/** Etykieta detalu: alias (SAP), gdy SAP różni się od aliasu. */
+function reports_part_label(array $p): string
+{
+    $alias = (string) $p['alias'];
+    $sap = (string) $p['sap'];
+    return $sap !== '' && $sap !== $alias ? $alias . ' (' . $sap . ')' : $alias;
+}
+
+/**
+ * Dane detali (katalog) oraz członkowie setów aktywnych operacji — wspólne dla raportów o setach.
+ *
+ * @return array{0: array<int, array>, 1: array<int, int[]>} [detale wg part_id, części setu wg operation_id]
+ */
+function reports_parts_and_set_members(PDO $pdo, string $pf): array
+{
+    $parts = [];
+    foreach ($pdo->query(
+        'SELECT pt.id AS part_id, ' . REPORTS_PART_COLUMNS . ", pt.side, COALESCE(pd.status, 'active') AS part_status
+         FROM parts pt
+         LEFT JOIN part_designations pd ON pd.id = pt.designation_id"
+    ) as $r) {
+        $parts[(int) $r['part_id']] = $r;
+    }
+
+    $members = [];
+    foreach ($pdo->query(
+        "SELECT osm.operation_id, osm.part_id
+         FROM operation_set_members osm
+         JOIN operations o ON o.id = osm.operation_id
+         JOIN projects p ON p.id = o.project_id
+         WHERE o.is_active = 1 AND o.is_set = 1 AND $pf
+         ORDER BY osm.operation_id, osm.part_id"
+    ) as $r) {
+        $members[(int) $r['operation_id']][] = (int) $r['part_id'];
+    }
+    return [$parts, $members];
+}
+
+/**
+ * Operacje aktywne z danymi projektu, fazy i maszyny (zwykłe i sety — set to jeden wiersz tabeli operations).
+ *
+ * @return iterable<array>
+ */
+function reports_active_operations(PDO $pdo, string $pf): iterable
+{
+    return $pdo->query(
+        "SELECT o.id AS op_id, o.part_id, o.is_set, o.cycle_time_seconds, o.nests_count,
+                p.client, p.name AS project, p.status AS project_status, ph.name AS phase, m.internal_number AS machine
+         FROM operations o
+         JOIN projects p ON p.id = o.project_id
+         JOIN machines m ON m.id = o.machine_id
+         JOIN process_phases ph ON ph.id = o.phase_id
+         WHERE o.is_active = 1 AND $pf
+         ORDER BY p.client, p.name, ph.name, m.internal_number, o.id"
+    );
+}
+/**
+ * Detal → operacja (faza + maszyna) z czasem cyklu i gniazdami.
+ * Operacja zwykła dotyczy jednego detalu. Set (is_set = 1) to jedna operacja wspólna dla 2+ detali:
+ * każdy detal z setu dostaje wiersz, a „w secie z innym detalem” = tak; „detale w secie” wymienia pozostałe.
+ */
+function reports_build_designations_joint(PDO $pdo, array $f): array
+{
+    $pf = reports_project_filter($pdo, $f);
+    [$parts, $members] = reports_parts_and_set_members($pdo, $pf);
+
+    $rows = [];
+    foreach (reports_active_operations($pdo, $pf) as $op) {
+        $isSet = (int) $op['is_set'] === 1;
+        $ids = $isSet ? ($members[(int) $op['op_id']] ?? []) : [(int) $op['part_id']];
+        $shared = count($ids) >= 2;
+        foreach ($ids as $partId) {
+            $part = $parts[$partId] ?? null;
+            if ($part === null) {
+                continue;
+            }
+            $others = [];
+            foreach ($ids as $otherId) {
+                if ($otherId !== $partId && isset($parts[$otherId])) {
+                    $others[] = reports_part_label($parts[$otherId]);
+                }
+            }
+            $rows[] = [
+                (string) $part['sap'], (string) $part['alias'], (string) $part['free_text'], (string) $op['client'], (string) $op['project'],
+                (string) $op['project_status'], reports_part_status($part['part_status']), (string) $op['phase'], (string) $op['machine'],
+                reports_num($op['cycle_time_seconds']), (int) $op['nests_count'],
+                $shared ? rl('set') : rl('pojedyncza'),
+                $shared ? rl('tak') : rl('nie'),
+                implode('; ', $others),
+            ];
+        }
+    }
+    return [
+        'headers' => ['sap', 'alias', 'opis', 'klient', 'projekt', 'status_projektu', 'status_detalu', 'faza', 'maszyna', 'czas_cyklu_s', 'gniazda', 'typ_operacji', 'w_secie_z_innym_detalem', 'detale_w_secie'],
+        'rows' => $rows,
+    ];
+}
+
+/**
+ * Operacje w jednym wierszu: set (2+ detali w jednej operacji) jest scalony — SAP, alias i opis połączone „ + ”.
+ * Czas cyklu i gniazda to wartości operacji; set ma jedną operację, więc średnia z detali setu jest zawsze równa tej wartości
+ * (liczona jawnie, gdyby wartości kiedyś się różniły). Klient i projekt są wspólne dla całej operacji.
+ */
+function reports_build_designations_sets_merged(PDO $pdo, array $f): array
+{
+    $pf = reports_project_filter($pdo, $f);
+    [$parts, $members] = reports_parts_and_set_members($pdo, $pf);
+    $avg = static function (array $values): int|float|string {
+        $values = array_values(array_filter($values, static fn($v): bool => $v !== '' && $v !== null));
+        return $values === [] ? '' : reports_num(array_sum(array_map('floatval', $values)) / count($values));
+    };
+    $join = static function (array $values): string {
+        $values = array_map(static fn($v): string => trim((string) $v) === '' ? '—' : trim((string) $v), $values);
+        return implode(' + ', $values);
+    };
+
+    $rows = [];
+    foreach (reports_active_operations($pdo, $pf) as $op) {
+        $ids = (int) $op['is_set'] === 1 ? ($members[(int) $op['op_id']] ?? []) : [(int) $op['part_id']];
+        $ids = array_values(array_filter($ids, static fn(int $id): bool => isset($parts[$id])));
+        if ($ids === []) {
+            continue;
+        }
+        $isSet = count($ids) >= 2;
+        $statuses = array_values(array_unique(array_map(static fn(int $id): string => reports_part_status($parts[$id]['part_status']), $ids)));
+        $rows[] = [
+            $isSet ? $join(array_map(static fn(int $id): string => (string) $parts[$id]['sap'], $ids)) : (string) $parts[$ids[0]]['sap'],
+            $isSet ? $join(array_map(static fn(int $id): string => (string) $parts[$id]['alias'], $ids)) : (string) $parts[$ids[0]]['alias'],
+            $isSet ? $join(array_map(static fn(int $id): string => (string) $parts[$id]['free_text'], $ids)) : (string) $parts[$ids[0]]['free_text'],
+            (string) $op['client'], (string) $op['project'], (string) $op['project_status'],
+            implode(' + ', $statuses), (string) $op['phase'], (string) $op['machine'],
+            $avg(array_fill(0, count($ids), $op['cycle_time_seconds'])),
+            $avg(array_fill(0, count($ids), $op['nests_count'])),
+            $isSet ? rl('set') : rl('pojedyncza'),
+            count($ids),
+        ];
+    }
+    return [
+        'headers' => ['sap', 'alias', 'opis', 'klient', 'projekt', 'status_projektu', 'status_detalu', 'faza', 'maszyna', 'czas_cyklu_s', 'gniazda', 'typ_operacji', 'liczba_detali'],
+        'rows' => $rows,
+    ];
+}
 function reports_build_designations_sonar(PDO $pdo, array $f): array
 {
     $rows = [];
@@ -502,11 +661,11 @@ function reports_build_designations_sonar(PDO $pdo, array $f): array
     ) as $r) {
         $note = '';
         if (trim((string) $r['sonar_part_code']) === '') {
-            $note = 'brak numeru SONAR';
+            $note = rl('brak numeru SONAR');
         } else {
             foreach ([['sonar_part_code', 'sonar_volume_share'], ['sonar_part_code_2', 'sonar_volume_share_2'], ['sonar_part_code_3', 'sonar_volume_share_3'], ['sonar_part_code_4', 'sonar_volume_share_4']] as [$c, $s]) {
                 if (trim((string) ($r[$c] ?? '')) !== '' && ($r[$s] === null || $r[$s] === '')) {
-                    $note = 'brak udziału przy numerze SONAR';
+                    $note = rl('brak udziału przy numerze SONAR');
                 }
             }
         }
@@ -574,7 +733,7 @@ function reports_build_projects_empty(PDO $pdo, array $f): array
         }
         $rows[] = [
             (string) $r['client'], (string) $r['name'], (string) $r['status'], format_sop_eop($r['sop']), format_sop_eop($r['eop']),
-            (int) $r['parts'], (int) $r['ops'], (int) $r['parts'] === 0 ? 'brak detali' : 'brak operacji',
+            (int) $r['parts'], (int) $r['ops'], (int) $r['parts'] === 0 ? rl('brak detali') : rl('brak operacji'),
         ];
     }
     return ['headers' => ['klient', 'projekt', 'status', 'sop', 'eop', 'liczba_detali', 'liczba_operacji', 'uwaga'], 'rows' => $rows];
@@ -618,7 +777,7 @@ function reports_build_operations_full(PDO $pdo, array $f): array
             (string) $r['client'], (string) $r['project'], (string) $r['project_status'], (string) $r['sap'], (string) $r['alias'], (string) $r['free_text'],
             (string) $r['side'], (string) $r['phase'], (string) $r['machine'], (string) $r['machine_type'], reports_num($r['cycle_time_seconds']),
             (int) $r['nests_count'], reports_num($r['oee_override']), reports_num($r['capacity_percent']), reports_num($r['volume_value']),
-            (string) $r['volume_unit'], (int) $r['opf'] === 1 ? 'tak' : '', (int) $r['is_active'] === 1 ? 'tak' : 'nie', reports_part_status($r['part_status']),
+            (string) $r['volume_unit'], (int) $r['opf'] === 1 ? rl('tak') : '', (int) $r['is_active'] === 1 ? rl('tak') : rl('nie'), reports_part_status($r['part_status']),
         ];
     }
     return ['headers' => ['klient', 'projekt', 'status_projektu', 'sap', 'alias', 'opis', 'strona', 'faza', 'maszyna', 'typ_maszyny', 'czas_cyklu_s', 'gniazda', 'oee', 'procent_obciazenia', 'wolumen', 'jednostka', 'opf', 'aktywna', 'status_detalu'], 'rows' => $rows];
@@ -645,7 +804,7 @@ function reports_build_operations_alternative(PDO $pdo, array $f): array
         $rows[] = [
             (string) $r['client'], (string) $r['project'], (string) $r['sap'], (string) $r['alias'], (string) $r['phase'], (string) $r['machine'],
             reports_num($r['cycle_time_seconds']), reports_num($r['alt_cycle_time_seconds']), reports_num($r['nests_count']), reports_num($r['alt_nests_count']),
-            reports_num($r['oee_override']), reports_num($r['alt_oee_override']), (int) $r['use_alternative_in_calculator'] === 1 ? 'tak' : 'nie', (string) $r['alt_comment'],
+            reports_num($r['oee_override']), reports_num($r['alt_oee_override']), (int) $r['use_alternative_in_calculator'] === 1 ? rl('tak') : rl('nie'), (string) $r['alt_comment'],
         ];
     }
     return ['headers' => ['klient', 'projekt', 'sap', 'alias', 'faza', 'maszyna', 'czas_cyklu_s', 'alt_czas_cyklu_s', 'gniazda', 'alt_gniazda', 'oee', 'alt_oee', 'w_kalkulatorze', 'komentarz'], 'rows' => $rows];
@@ -727,7 +886,7 @@ function reports_build_volumes_projects(PDO $pdo, array $f): array
     $contract = $load('project_volumes_contract');
     $rows = [];
     foreach ($projects as $p) {
-        foreach ([['produkcyjny', $prod], ['kontraktowy', $contract]] as [$label, $map]) {
+        foreach ([[rl('produkcyjny'), $prod], [rl('kontraktowy'), $contract]] as [$label, $map]) {
             $byYear = $map[(int) $p['id']] ?? [];
             $line = [(string) $p['client'], (string) $p['name'], (string) $p['status'], $label];
             foreach ($years as $y) {
@@ -754,7 +913,7 @@ function reports_build_attachments(PDO $pdo, array $f): array
     ) as $r) {
         $rows[] = [
             (string) $r['client'], (string) $r['project'], (string) $r['status'], (string) $r['description'], (string) $r['original_filename'],
-            round((float) $r['size_bytes'] / 1024, 1), reports_date_text($r['uploaded_at']), (string) $r['uploaded_by'], (int) $r['is_shared'] === 1 ? 'tak' : 'nie',
+            round((float) $r['size_bytes'] / 1024, 1), reports_date_text($r['uploaded_at']), (string) $r['uploaded_by'], (int) $r['is_shared'] === 1 ? rl('tak') : rl('nie'),
         ];
     }
     return ['headers' => ['klient', 'projekt', 'status_projektu', 'opis', 'plik', 'rozmiar_kb', 'data', 'autor', 'udostepniony'], 'rows' => $rows];
@@ -781,12 +940,22 @@ function reports_sheet_name(string $title, array &$used): string
 
 function reports_file_name(string $title): string
 {
-    $ascii = strtr($title, [
-        'ą' => 'a', 'ć' => 'c', 'ę' => 'e', 'ł' => 'l', 'ń' => 'n', 'ó' => 'o', 'ś' => 's', 'ź' => 'z', 'ż' => 'z',
-        'Ą' => 'A', 'Ć' => 'C', 'Ę' => 'E', 'Ł' => 'L', 'Ń' => 'N', 'Ó' => 'O', 'Ś' => 'S', 'Ź' => 'Z', 'Ż' => 'Z',
-    ]);
-    $ascii = strtolower(preg_replace('/[^A-Za-z0-9]+/', '_', $ascii) ?? $ascii);
-    return trim($ascii, '_') ?: 'raport';
+    return report_ascii_slug($title) ?: report_ascii_slug(rl('raport')) ?: 'report';
+}
+
+/** Czytelna nazwa kolumny z katalogu (PL) w języku żądania: przez odpowiadający jej nagłówek pliku. */
+function reports_column_label(string $pl): string
+{
+    if (report_locale() === 'pl') {
+        return $pl;
+    }
+    $direct = rl($pl);
+    if ($direct !== $pl) {
+        return $direct;
+    }
+    $slug = report_ascii_slug($pl);
+    $translated = rl($slug);
+    return $translated !== $slug ? str_replace('_', ' ', $translated) : $pl;
 }
 
 function reports_catalog_response(PDO $pdo): array
@@ -800,7 +969,7 @@ function reports_catalog_response(PDO $pdo): array
             'group_label' => $groups[$def['group']] ?? $def['group'],
             'title' => $def['title'],
             'description' => $def['description'],
-            'columns' => $def['columns'],
+            'columns' => array_map('reports_column_label', $def['columns']),
             'uses' => $def['uses'],
         ];
     }
@@ -836,19 +1005,24 @@ function reports_download_request(PDO $pdo): void
     try {
         foreach ($ids as $id) {
             $result = ($catalog[$id]['build'])($pdo, $filters);
-            $reports[] = ['id' => $id, 'title' => $catalog[$id]['title'], 'headers' => $result['headers'], 'rows' => $result['rows']];
+            $reports[] = [
+                'id' => $id,
+                'title' => rl($catalog[$id]['title']),
+                'headers' => array_map(static fn($h): string => rl((string) $h), $result['headers']),
+                'rows' => $result['rows'],
+            ];
         }
     } catch (Throwable $e) {
         json_response(500, ['error' => 'Nie udało się przygotować raportu: ' . $e->getMessage()]);
     }
 
-    $filterText = static fn(array $v): string => $v === [] ? 'wszystkie' : implode(', ', $v);
+    $filterText = static fn(array $v): string => $v === [] ? rl('wszystkie') : implode(', ', $v);
     $infoRows = [
-        ['Wygenerowano', date('Y-m-d H:i:s')],
-        ['Statusy projektów', $filterText($filters['project_statuses'])],
-        ['Statusy maszyn', $filterText($filters['machine_statuses'])],
+        [rl('Wygenerowano'), date('Y-m-d H:i:s')],
+        [rl('Statusy projektów'), $filterText($filters['project_statuses'])],
+        [rl('Statusy maszyn'), $filterText($filters['machine_statuses'])],
         ['', ''],
-        ['Raport', 'Liczba wierszy'],
+        [rl('Raport'), rl('Liczba wierszy')],
     ];
     foreach ($reports as $r) {
         $infoRows[] = [$r['title'], count($r['rows'])];
@@ -881,16 +1055,17 @@ function reports_download_request(PDO $pdo): void
             $bytes = (string) file_get_contents($tmp);
             @unlink($tmp);
             $contentType = 'application/zip';
-            $filename = REPORTS_ZIP_FILENAME;
+            $filename = rl(REPORTS_ZIP_FILENAME);
         } else {
-            $used = ['informacje' => true];
-            $sheets = [['name' => 'Informacje', 'headers' => ['pozycja', 'wartosc'], 'rows' => $infoRows]];
+            $infoName = rl('Informacje');
+            $used = [strtolower($infoName) => true];
+            $sheets = [['name' => $infoName, 'headers' => [rl('pozycja'), rl('wartosc')], 'rows' => $infoRows]];
             foreach ($reports as $r) {
                 $sheets[] = ['name' => reports_sheet_name($r['title'], $used), 'headers' => $r['headers'], 'rows' => $r['rows']];
             }
             $bytes = data_import_xlsx_build($sheets);
             $contentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-            $filename = REPORTS_WORKBOOK_FILENAME;
+            $filename = rl(REPORTS_WORKBOOK_FILENAME);
         }
     } catch (Throwable $e) {
         json_response(500, ['error' => $e->getMessage()]);

@@ -489,7 +489,7 @@ function designation_rows(PDO $pdo): array
 
     $marks = implode(',', array_fill(0, count($ids), '?'));
     $projectStmt = $pdo->prepare(
-        "SELECT DISTINCT pt.designation_id, pr.id AS project_id, pr.name AS project_name
+        "SELECT DISTINCT pt.designation_id, pr.id AS project_id, pr.name AS project_name, pr.status AS project_status
          FROM parts pt
          INNER JOIN projects pr ON pr.id = pt.project_id
          WHERE pt.designation_id IN ($marks)"
@@ -504,6 +504,7 @@ function designation_rows(PDO $pdo): array
         $designations[$designationId]['projects'][$projectId] = [
             'id' => $projectId,
             'name' => (string) $row['project_name'],
+            'status' => (string) $row['project_status'],
         ];
     }
     foreach ($designations as &$designation) {

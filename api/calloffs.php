@@ -266,9 +266,13 @@ function calloff_machine_month_loads_inner(PDO $pdo, int $year, int $month, arra
     return ['loads' => $loads, 'details' => $details];
 }
 
-function calloff_year_loads(PDO $pdo, int $id, int $yearFrom, int $yearTo, array $statuses, array $types, ?array $onlyIds): array
+/**
+ * $pdo = baza ze strukturą (produkcja albo kopia scenariusza), $volumesPdo = baza z wolumenami Call offs
+ * (kopia scenariusza ich nie zawiera — bez tego widok scenariusza z Call offs kończył się błędem SQL).
+ */
+function calloff_year_loads(PDO $pdo, int $id, int $yearFrom, int $yearTo, array $statuses, array $types, ?array $onlyIds, ?PDO $volumesPdo = null): array
 {
-    $monthly = calloff_monthly($pdo, $id, $yearFrom, $yearTo);
+    $monthly = calloff_monthly($volumesPdo ?? $pdo, $id, $yearFrom, $yearTo);
     $baseline = calloff_baseline_bundle($pdo);
     $mode = reference_mode($pdo);
     $byYear = [];
@@ -361,6 +365,12 @@ function calloff_source(PDO $pdo): PDO
 function calloff_calculator(PDO $pdo, int $id): void
 {
     require_permission($pdo, 'call_offs.view');
+    json_response(200, calloff_calculator_payload($pdo, $id));
+}
+
+/** Kalkulator Call offs jako tablica (produkcja / scenariusz z ?scenarioId + pola call_off_* z pliku SAP). */
+function calloff_calculator_payload(PDO $pdo, int $id): array
+{
     $row = calloff_row($pdo, $id);
     if (!$row) {
         json_response(404, ['error' => 'Nie znaleziono porównania']);
@@ -378,7 +388,7 @@ function calloff_calculator(PDO $pdo, int $id): void
     $statuses = calculator_statuses();
     $onlyIds = calculator_scope_ids($source);
     $payload = calculator_machines($source, $yearFrom, $yearTo, $statuses, $types, $onlyIds, $contract);
-    $loadsResult = calloff_year_loads($source, $id, $yearFrom, $yearTo, $statuses, $types, $onlyIds);
+    $loadsResult = calloff_year_loads($source, $id, $yearFrom, $yearTo, $statuses, $types, $onlyIds, $pdo);
     $loads = $loadsResult['loads'];
     $materialBreakdownByYear = $loadsResult['material_breakdown'];
     $detailBreakdownByYear = $loadsResult['detail_breakdown'];
@@ -402,7 +412,7 @@ function calloff_calculator(PDO $pdo, int $id): void
             $years[] = $year;
         }
     }
-    json_response(200, [
+    return [
         'comparisonId' => $id,
         'yearFrom' => $yearFrom,
         'yearTo' => $yearTo,
@@ -410,12 +420,18 @@ function calloff_calculator(PDO $pdo, int $id): void
         'date_to' => $row['date_to'],
         'volumeYears' => $years,
         'machines' => $payload,
-    ]);
+    ];
 }
 
 function calloff_period(PDO $pdo, int $id): void
 {
     require_permission($pdo, 'call_offs.view');
+    json_response(200, calloff_period_payload($pdo, $id));
+}
+
+/** Rozbicie miesiąc/tydzień Call offs jako tablica (patrz calloff_calculator_payload). */
+function calloff_period_payload(PDO $pdo, int $id): array
+{
     $row = calloff_row($pdo, $id);
     if (!$row) {
         json_response(404, ['error' => 'Nie znaleziono porównania']);
@@ -470,7 +486,7 @@ function calloff_period(PDO $pdo, int $id): void
         unset($cell);
     }
     unset($machine);
-    json_response(200, $base);
+    return $base;
 }
 
 function calloff_markers(PDO $pdo, int $id): void
@@ -698,7 +714,7 @@ function calloff_download_unmatched(PDO $pdo, int $id): void
     if ($path === null) {
         json_response(404, ['error' => 'Brak raportu niedopasowanych referencji']);
     }
-    calloff_send_file($path, 'unmatched.csv', 'text/csv; charset=UTF-8');
+    calloff_send_file($path, rl('unmatched.csv'), 'text/csv; charset=UTF-8');
 }
 
 function handle_calloffs(string $method, string $path): bool

@@ -205,7 +205,7 @@ function handle_data_import(string $method, string $path, PDO $pdo): bool
 
     if ($method === 'GET' && $path === '/admin/designations-multi-project.xlsx') {
         require_permission($pdo, 'admin_settings.view');
-        sonar_volumes_send_xlsx(sonar_volumes_multi_project_xlsx($pdo), DESIGNATIONS_MULTI_PROJECT_FILENAME);
+        sonar_volumes_send_xlsx(sonar_volumes_multi_project_xlsx($pdo), rl(DESIGNATIONS_MULTI_PROJECT_FILENAME));
     }
 
     return false;

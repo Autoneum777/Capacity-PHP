@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/report_i18n.php';
+
 /**
  * Raporty zapisywane przy imporcie wolumenów SONAR oraz raport różnic obciążenia maszyn
  * (stan sprzed importu = automatyczny scenariusz "RRRR-MM-DD auto", stan po imporcie = produkcja).
@@ -26,7 +28,7 @@ function sonar_report_dir(): string
 function sonar_report_store(PDO $pdo, string $batch, string $kind, string $description, string $bytes, string $author, ?int $autoScenarioId, ?string $fixedName = null): array
 {
     $meta = SONAR_REPORT_KINDS[$kind];
-    $name = $fixedName ?? ($meta['prefix'] . '_' . $batch . '.xlsx');
+    $name = $fixedName ?? (rl($meta['prefix']) . '_' . $batch . '.xlsx');
     $path = sonar_report_dir() . DIRECTORY_SEPARATOR . $name;
     if ($fixedName === null && @file_put_contents($path, $bytes) === false) {
         throw new RuntimeException('Nie udało się zapisać raportu: ' . $name);
@@ -36,7 +38,7 @@ function sonar_report_store(PDO $pdo, string $batch, string $kind, string $descr
         'INSERT INTO sonar_import_reports (batch, kind, description, original_filename, stored_path, size_bytes, created_at, created_by, auto_scenario_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )->execute([$batch, $kind, $description, $name, $name, $size, date('Y-m-d H:i:s'), $author, $autoScenarioId]);
-    return ['id' => (int) $pdo->lastInsertId(), 'kind' => $kind, 'filename' => $name, 'label' => $meta['label'], 'size_bytes' => $size];
+    return ['id' => (int) $pdo->lastInsertId(), 'kind' => $kind, 'filename' => $name, 'label' => rl($meta['label']), 'size_bytes' => $size];
 }
 
 function sonar_report_num(mixed $value): float
@@ -195,23 +197,25 @@ function sonar_report_load_diff_xlsx(array $diff, array $meta): string
         }
     }
 
+    $secInfo = rl('Informacje');
+    $secSummary = rl('Podsumowanie');
     $overview = [
-        ['Informacje', 'Data i godzina importu', $meta['imported_at'], '', '', '', ''],
-        ['Informacje', 'Stan „przed”: scenariusz', $meta['scenario_name'], '', '', '', ''],
-        ['Informacje', 'Stan „po”', 'Wersja produkcyjna po imporcie SONAR', '', '', '', ''],
-        ['Informacje', 'Zakres lat', $years[0] . '–' . $years[count($years) - 1], '', '', '', ''],
-        ['Informacje', 'Miara', 'Obciążenie maszyny w %, średnia roczna; zmiana w punktach procentowych (pp)', '', '', '', ''],
-        ['Podsumowanie', 'Maszyn porównanych (aktywnych)', count($machines), '', '', '', ''],
-        ['Podsumowanie', 'Maszyn ze zmianą obciążenia', $changed, '', '', '', ''],
-        ['Podsumowanie', 'Maszyn ze wzrostem obciążenia w którymś roku', $up, '', '', '', ''],
-        ['Podsumowanie', 'Maszyn ze spadkiem obciążenia w którymś roku', $down, '', '', '', ''],
-        ['Podsumowanie', 'Maszyn bez zmian', count($machines) - $changed, '', '', '', ''],
+        [$secInfo, rl('Data i godzina importu'), $meta['imported_at'], '', '', '', ''],
+        [$secInfo, rl('Stan „przed”: scenariusz'), $meta['scenario_name'], '', '', '', ''],
+        [$secInfo, rl('Stan „po”'), rl('Wersja produkcyjna po imporcie SONAR'), '', '', '', ''],
+        [$secInfo, rl('Zakres lat'), $years[0] . '–' . $years[count($years) - 1], '', '', '', ''],
+        [$secInfo, rl('Miara'), rl('Obciążenie maszyny w %, średnia roczna; zmiana w punktach procentowych (pp)'), '', '', '', ''],
+        [$secSummary, rl('Maszyn porównanych (aktywnych)'), count($machines), '', '', '', ''],
+        [$secSummary, rl('Maszyn ze zmianą obciążenia'), $changed, '', '', '', ''],
+        [$secSummary, rl('Maszyn ze wzrostem obciążenia w którymś roku'), $up, '', '', '', ''],
+        [$secSummary, rl('Maszyn ze spadkiem obciążenia w którymś roku'), $down, '', '', '', ''],
+        [$secSummary, rl('Maszyn bez zmian'), count($machines) - $changed, '', '', '', ''],
     ];
     $position = 1;
     foreach ($top['down'] as $m) {
         $y = $m['max_down_year'];
         $overview[] = [
-            'TOP spadki #' . $position++,
+            rl('TOP spadki #{n}', ['n' => $position++]),
             $m['internal_number'],
             $m['type'],
             $y,
@@ -224,7 +228,7 @@ function sonar_report_load_diff_xlsx(array $diff, array $meta): string
     foreach ($top['up'] as $m) {
         $y = $m['max_up_year'];
         $overview[] = [
-            'TOP wzrosty #' . $position++,
+            rl('TOP wzrosty #{n}', ['n' => $position++]),
             $m['internal_number'],
             $m['type'],
             $y,
@@ -234,13 +238,13 @@ function sonar_report_load_diff_xlsx(array $diff, array $meta): string
         ];
     }
 
-    $machineHeaders = ['maszyna', 'typ', 'lokalizacja'];
+    $machineHeaders = [rl('maszyna'), rl('typ'), rl('lokalizacja')];
     foreach ($years as $y) {
-        $machineHeaders[] = $y . ' przed %';
-        $machineHeaders[] = $y . ' po %';
-        $machineHeaders[] = $y . ' zmiana pp';
+        $machineHeaders[] = rl('{year} przed %', ['year' => $y]);
+        $machineHeaders[] = rl('{year} po %', ['year' => $y]);
+        $machineHeaders[] = rl('{year} zmiana pp', ['year' => $y]);
     }
-    array_push($machineHeaders, 'największy wzrost pp', 'rok wzrostu', 'największy spadek pp', 'rok spadku');
+    array_push($machineHeaders, rl('największy wzrost pp'), rl('rok wzrostu'), rl('największy spadek pp'), rl('rok spadku'));
     $machineRows = [];
     foreach ($machines as $m) {
         $row = [$m['internal_number'], $m['type'], $m['location']];
@@ -265,11 +269,15 @@ function sonar_report_load_diff_xlsx(array $diff, array $meta): string
     }
 
     return data_import_xlsx_build([
-        ['name' => 'Ogol', 'headers' => ['sekcja', 'pozycja', 'typ / wartość', 'rok', 'przed %', 'po %', 'zmiana pp'], 'rows' => $overview],
-        ['name' => 'Maszyny_lata', 'headers' => $machineHeaders, 'rows' => $machineRows],
         [
-            'name' => 'Detale_TOP_maszyn',
-            'headers' => ['maszyna', 'typ', 'rok', 'projekt', 'detal', 'udział przed %', 'udział po %', 'zmiana pp'],
+            'name' => rl('Ogol'),
+            'headers' => [rl('sekcja'), rl('pozycja'), rl('typ / wartość'), rl('rok'), rl('przed %'), rl('po %'), rl('zmiana pp')],
+            'rows' => $overview,
+        ],
+        ['name' => rl('Maszyny_lata'), 'headers' => $machineHeaders, 'rows' => $machineRows],
+        [
+            'name' => rl('Detale_TOP_maszyn'),
+            'headers' => [rl('maszyna'), rl('typ'), rl('rok'), rl('projekt'), rl('detal'), rl('udział przed %'), rl('udział po %'), rl('zmiana pp')],
             'rows' => $detailRows,
         ],
     ]);
@@ -290,15 +298,41 @@ function sonar_report_year_range(array $plan): array
 /* Administracja → Załączniki: lista, pobieranie, usuwanie                */
 /* ---------------------------------------------------------------------- */
 
-function sonar_report_public(array $row): array
+/** Opis raportu w bieżącym języku aplikacji (zapisany w bazie opis jest w języku z chwili importu). */
+function sonar_report_description(PDO $pdo, array $row): string
+{
+    switch ((string) $row['kind']) {
+        case 'diff':
+            return rl('Wolumeny każdego roku przed i po imporcie, EOP przed i po.');
+        case 'mismatch':
+            return rl('Detale z bazy bez odpowiednika w pliku i numery z pliku bez odpowiednika w bazie.');
+        case 'multi_project':
+            return rl('Referencje występujące w wielu projektach (stan sprzed importu).');
+        case 'load_diff':
+            $name = null;
+            if ($row['auto_scenario_id'] !== null) {
+                $stmt = $pdo->prepare('SELECT name FROM scenarios WHERE id = ?');
+                $stmt->execute([(int) $row['auto_scenario_id']]);
+                $found = $stmt->fetchColumn();
+                $name = $found !== false ? (string) $found : null;
+            }
+            if ($name !== null) {
+                return rl('Maszyny z największymi różnicami obciążenia po imporcie (wzrosty i spadki). Stan przed: scenariusz {name}.', ['name' => $name]);
+            }
+            break;
+    }
+    return (string) $row['description'];
+}
+
+function sonar_report_public(array $row, ?PDO $pdo = null): array
 {
     $path = sonar_volumes_reports_dir() . DIRECTORY_SEPARATOR . basename((string) $row['stored_path']);
     return [
         'id' => (int) $row['id'],
         'batch' => (string) $row['batch'],
         'kind' => (string) $row['kind'],
-        'kind_label' => SONAR_REPORT_KINDS[$row['kind']]['label'] ?? (string) $row['kind'],
-        'description' => (string) $row['description'],
+        'kind_label' => isset(SONAR_REPORT_KINDS[$row['kind']]) ? rl(SONAR_REPORT_KINDS[$row['kind']]['label']) : (string) $row['kind'],
+        'description' => $pdo !== null ? sonar_report_description($pdo, $row) : (string) $row['description'],
         'original_filename' => (string) $row['original_filename'],
         'size_bytes' => (int) $row['size_bytes'],
         'created_at' => (string) $row['created_at'],
@@ -314,7 +348,7 @@ function sonar_report_handle_request(string $method, string $path, PDO $pdo): bo
         require_permission($pdo, 'admin_attachments.view');
         $rows = [];
         foreach ($pdo->query('SELECT * FROM sonar_import_reports ORDER BY created_at DESC, id DESC') as $row) {
-            $rows[] = sonar_report_public($row);
+            $rows[] = sonar_report_public($row, $pdo);
         }
         json_response(200, ['reports' => $rows]);
     }

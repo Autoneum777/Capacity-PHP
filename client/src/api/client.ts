@@ -1,5 +1,5 @@
 import { API_UNREACHABLE_MESSAGE, translateApiError } from '../i18n/apiErrors';
-import { loadStoredLocale, translate } from '../i18n/core';
+import { getInitialLocale, translate } from '../i18n/core';
 import type { Locale } from '../i18n/types';
 
 const ENV_API = (import.meta.env.VITE_API_BASE ?? '').toString().trim().replace(/\/+$/, '');
@@ -66,8 +66,21 @@ export type FloorLayoutPayload = {
 };
 
 function apiLocale(): Locale {
-  const v = loadStoredLocale();
+  const v = getInitialLocale();
   return v === 'pl' || v === 'en' || v === 'de' ? v : 'en';
+}
+
+/** fetch z nagłówkiem języka aplikacji — serwer generuje pliki i raporty w tym języku. */
+function apiFetch(input: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers as HeadersInit | undefined);
+  if (!headers.has('X-App-Locale')) headers.set('X-App-Locale', apiLocale());
+  return fetch(input, { ...init, headers });
+}
+
+/** Nazwa pliku z nagłówka Content-Disposition (serwer nadaje ją w języku aplikacji). */
+function downloadFilename(res: Response, fallback: string): string {
+  const m = /filename="?([^";]+)"?/i.exec(res.headers.get('Content-Disposition') ?? '');
+  return m?.[1]?.trim() || fallback;
 }
 
 function localizeApiError(message: string | undefined | null): string {
@@ -130,7 +143,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   init.headers = headers;
   let res: Response;
   try {
-    res = await fetch(`${BASE}${path}`, init);
+    res = await apiFetch(`${BASE}${path}`, init);
   } catch (e) {
     throw mapFetchFailure(e);
   }
@@ -337,6 +350,7 @@ export type SonarVolumesRunResult = {
   project_updates: SonarProjectUpdate[];
   diff_report_file?: string | null;
   auto_scenario?: { id: number; name: string };
+  batch?: string;
   saved_reports?: SonarSavedReport[];
   report_errors?: string[];
   dry_run: boolean;
@@ -551,7 +565,7 @@ export const api = {
     downloadSonarImportReport: async (id: number, filename: string) => {
       let res: Response;
       try {
-        res = await fetch(`${BASE}/admin/sonar-import-reports/${id}/download`, { cache: 'no-store' });
+        res = await apiFetch(`${BASE}/admin/sonar-import-reports/${id}/download`, { cache: 'no-store' });
       } catch (e) {
         throw mapFetchFailure(e);
       }
@@ -609,7 +623,7 @@ export const api = {
       if (pwd) headers['X-Katowice-Password'] = pwd;
       let res: Response;
       try {
-        res = await fetch(`${BASE}/admin/ocu-data/generate`, {
+        res = await apiFetch(`${BASE}/admin/ocu-data/generate`, {
           method: 'POST',
           body: fd,
           headers,
@@ -674,7 +688,7 @@ export const api = {
       if (pwd) headers['X-Katowice-Password'] = pwd;
       let res: Response;
       try {
-        res = await fetch(`${BASE}/admin/ocu-data/preview-headers`, {
+        res = await apiFetch(`${BASE}/admin/ocu-data/preview-headers`, {
           method: 'POST',
           body: fd,
           headers,
@@ -753,7 +767,7 @@ export const api = {
       });
       let res: Response;
       try {
-        res = await fetch(`${BASE}/admin/capacity-bundle-template.xlsx${qs}`, { cache: 'no-store' });
+        res = await apiFetch(`${BASE}/admin/capacity-bundle-template.xlsx${qs}`, { cache: 'no-store' });
       } catch (e) {
         throw mapFetchFailure(e);
       }
@@ -780,7 +794,7 @@ export const api = {
       fd.append('file', file);
       let res: Response;
       try {
-        res = await fetch(`${BASE}/admin/capacity-bundle-import`, { method: 'POST', body: fd });
+        res = await apiFetch(`${BASE}/admin/capacity-bundle-import`, { method: 'POST', body: fd });
       } catch (e) {
         throw mapFetchFailure(e);
       }
@@ -800,7 +814,7 @@ export const api = {
       fd.append('file', file);
       let res: Response;
       try {
-        res = await fetch(`${BASE}/admin/capacity-bundle-import-zip`, { method: 'POST', body: fd });
+        res = await apiFetch(`${BASE}/admin/capacity-bundle-import-zip`, { method: 'POST', body: fd });
       } catch (e) {
         throw mapFetchFailure(e);
       }
@@ -821,7 +835,7 @@ export const api = {
       | { ok: false; detail: string }
     > => {
       try {
-        const res = await fetch(`${BASE}/admin/capacity-data-import-schema.txt${toQuery({ t: Date.now() })}`, {
+        const res = await apiFetch(`${BASE}/admin/capacity-data-import-schema.txt${toQuery({ t: Date.now() })}`, {
           cache: 'no-store',
         });
         if (!res.ok) return { ok: false, detail: `HTTP ${res.status}` };
@@ -852,7 +866,7 @@ export const api = {
     downloadCapacityDataTemplate: async (): Promise<{ backendSchemaHeader: string | null }> => {
       let res: Response;
       try {
-        res = await fetch(
+        res = await apiFetch(
           `${BASE}/admin/capacity-data-template.xlsx${toQuery({ t: Date.now(), locale: apiLocale() })}`,
           {
           cache: 'no-store',
@@ -895,7 +909,7 @@ export const api = {
       fd.append('file', file);
       let res: Response;
       try {
-        res = await fetch(`${BASE}/admin/capacity-data-import`, { method: 'POST', body: fd });
+        res = await apiFetch(`${BASE}/admin/capacity-data-import`, { method: 'POST', body: fd });
       } catch (e) {
         throw mapFetchFailure(e);
       }
@@ -938,7 +952,7 @@ export const api = {
     downloadMachinesImportTemplate: async () => {
       let res: Response;
       try {
-        res = await fetch(
+        res = await apiFetch(
           `${BASE}/admin/machines-import-template.xlsx${toQuery({ t: Date.now(), locale: apiLocale() })}`,
           { cache: 'no-store' },
         );
@@ -963,7 +977,7 @@ export const api = {
       fd.append('file', file);
       let res: Response;
       try {
-        res = await fetch(`${BASE}/admin/machines-import`, { method: 'POST', body: fd });
+        res = await apiFetch(`${BASE}/admin/machines-import`, { method: 'POST', body: fd });
       } catch (e) {
         throw mapFetchFailure(e);
       }
@@ -983,7 +997,7 @@ export const api = {
     downloadDesignationsSonarTemplate: async (statuses: ('active' | 'inactive')[] = ['active', 'inactive']) => {
       let res: Response;
       try {
-        res = await fetch(
+        res = await apiFetch(
           `${BASE}/admin/designations-sonar-template.xlsx${toQuery({ t: Date.now(), locale: apiLocale(), statuses: statuses.join(',') })}`,
           { cache: 'no-store' },
         );
@@ -1008,7 +1022,7 @@ export const api = {
       fd.append('file', file);
       let res: Response;
       try {
-        res = await fetch(`${BASE}/admin/designations-sonar-import`, { method: 'POST', body: fd });
+        res = await apiFetch(`${BASE}/admin/designations-sonar-import`, { method: 'POST', body: fd });
       } catch (e) {
         throw mapFetchFailure(e);
       }
@@ -1030,7 +1044,7 @@ export const api = {
       download: async (body: AdminReportsDownloadRequest) => {
         let res: Response;
         try {
-          res = await fetch(`${BASE}/admin/reports/download`, {
+          res = await apiFetch(`${BASE}/admin/reports/download`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
@@ -1046,7 +1060,7 @@ export const api = {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = body.mode === 'zip' ? 'capacity_raporty.zip' : 'capacity_raporty.xlsx';
+        a.download = downloadFilename(res, body.mode === 'zip' ? 'capacity_raporty.zip' : 'capacity_raporty.xlsx');
         a.click();
         URL.revokeObjectURL(url);
       },
@@ -1061,7 +1075,7 @@ export const api = {
       downloadMultiProjectList: async () => {
         let res: Response;
         try {
-          res = await fetch(`${BASE}/admin/designations-multi-project.xlsx${toQuery({ t: Date.now() })}`, { cache: 'no-store' });
+          res = await apiFetch(`${BASE}/admin/designations-multi-project.xlsx${toQuery({ t: Date.now() })}`, { cache: 'no-store' });
         } catch (e) {
           throw mapFetchFailure(e);
         }
@@ -1073,7 +1087,7 @@ export const api = {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = 'referencje_w_wielu_projektach.xlsx';
+        a.download = downloadFilename(res, 'referencje_w_wielu_projektach.xlsx');
         a.click();
         URL.revokeObjectURL(url);
       },
@@ -1081,9 +1095,10 @@ export const api = {
         const fd = new FormData();
         fd.append('file', file);
         fd.append('config', JSON.stringify(config));
+        fd.append('locale', apiLocale());
         let res: Response;
         try {
-          res = await fetch(`${BASE}/admin/sonar-volumes-report`, { method: 'POST', body: fd });
+          res = await apiFetch(`${BASE}/admin/sonar-volumes-report`, { method: 'POST', body: fd });
         } catch (e) {
           throw mapFetchFailure(e);
         }
@@ -1095,7 +1110,7 @@ export const api = {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = 'sonar_raport_niedopasowan.xlsx';
+        a.download = downloadFilename(res, 'sonar_raport_niedopasowan.xlsx');
         a.click();
         URL.revokeObjectURL(url);
       },
@@ -1103,12 +1118,13 @@ export const api = {
         const fd = new FormData();
         fd.append('file', file);
         fd.append('config', JSON.stringify(config));
+        fd.append('locale', apiLocale());
         fd.append('part_selection', JSON.stringify(partSelection));
         fd.append('dry_run', '1');
         fd.append('diff_xlsx', '1');
         let res: Response;
         try {
-          res = await fetch(`${BASE}/admin/sonar-volumes-import`, { method: 'POST', body: fd });
+          res = await apiFetch(`${BASE}/admin/sonar-volumes-import`, { method: 'POST', body: fd });
         } catch (e) {
           throw mapFetchFailure(e);
         }
@@ -1120,14 +1136,14 @@ export const api = {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = 'sonar_raport_roznic.xlsx';
+        a.download = downloadFilename(res, 'sonar_raport_roznic.xlsx');
         a.click();
         URL.revokeObjectURL(url);
       },
       downloadSavedDiffReport: async (name: string) => {
         let res: Response;
         try {
-          res = await fetch(`${BASE}/admin/sonar-volumes-diff-report${toQuery({ file: name })}`, { cache: 'no-store' });
+          res = await apiFetch(`${BASE}/admin/sonar-volumes-diff-report${toQuery({ file: name })}`, { cache: 'no-store' });
         } catch (e) {
           throw mapFetchFailure(e);
         }
@@ -1147,10 +1163,11 @@ export const api = {
         const fd = new FormData();
         fd.append('file', file);
         fd.append('config', JSON.stringify(config));
+        fd.append('locale', apiLocale());
         fd.append('scan_only', '1');
         let res: Response;
         try {
-          res = await fetch(`${BASE}/admin/sonar-volumes-import`, { method: 'POST', body: fd });
+          res = await apiFetch(`${BASE}/admin/sonar-volumes-import`, { method: 'POST', body: fd });
         } catch (e) {
           throw mapFetchFailure(e);
         }
@@ -1170,12 +1187,13 @@ export const api = {
         const fd = new FormData();
         fd.append('file', file);
         fd.append('config', JSON.stringify(opts.config));
+        fd.append('locale', apiLocale());
         fd.append('part_selection', JSON.stringify(opts.partSelection ?? {}));
         if (opts.dryRun) fd.append('dry_run', '1');
         else fd.append('confirm', opts.confirm ?? '');
         let res: Response;
         try {
-          res = await fetch(`${BASE}/admin/sonar-volumes-import`, { method: 'POST', body: fd });
+          res = await apiFetch(`${BASE}/admin/sonar-volumes-import`, { method: 'POST', body: fd });
         } catch (e) {
           throw mapFetchFailure(e);
         }
@@ -1213,7 +1231,7 @@ export const api = {
         const q = toQuery({ versionId });
         let res: Response;
         try {
-          res = await fetch(`${BASE}/admin/floor-layout/pdf${q}`, { method: 'POST', body: fd, credentials: 'include' });
+          res = await apiFetch(`${BASE}/admin/floor-layout/pdf${q}`, { method: 'POST', body: fd, credentials: 'include' });
         } catch (e) {
           throw mapFetchFailure(e);
         }
@@ -1225,7 +1243,7 @@ export const api = {
         const q = toQuery({ versionId });
         let res: Response;
         try {
-          res = await fetch(`${BASE}/admin/floor-layout/pdf${q}`, { credentials: 'include', cache: 'no-store' });
+          res = await apiFetch(`${BASE}/admin/floor-layout/pdf${q}`, { credentials: 'include', cache: 'no-store' });
         } catch (e) {
           throw mapFetchFailure(e);
         }
@@ -1681,7 +1699,7 @@ export const api = {
       const q = heirOperationId != null ? `?heirOperationId=${heirOperationId}` : '';
       let res: Response;
       try {
-        res = await fetch(`${BASE}/projects/${projectId}/operations/${opId}${q}`, { method: 'DELETE', credentials: 'include' });
+        res = await apiFetch(`${BASE}/projects/${projectId}/operations/${opId}${q}`, { method: 'DELETE', credentials: 'include' });
       } catch (e) {
         throw mapFetchFailure(e);
       }
@@ -1735,7 +1753,7 @@ export const api = {
       fd.append('file', file);
       let res: Response;
       try {
-        res = await fetch(`${BASE}/projects/${projectId}/attachments`, { method: 'POST', body: fd });
+        res = await apiFetch(`${BASE}/projects/${projectId}/attachments`, { method: 'POST', body: fd });
       } catch (e) {
         throw mapFetchFailure(e);
       }
@@ -2125,7 +2143,7 @@ export const api = {
           required_seconds: number;
           load_percent: number;
         }[];
-      }>(`/allocation/hint/${machineId}${q ? `?${q}` : ''}`);
+      }>(`/allocation/hint/${machineId}${q}`);
     },
     execute: (body: {
       operationId: number;
@@ -2158,9 +2176,13 @@ export const api = {
           updated_at?: string | null;
           archived_at?: string | null;
           is_confidential?: boolean | number;
-          compare_mode?: 'live' | 'scenario' | null;
+          compare_mode?: 'live' | 'scenario' | 'calloff' | null;
           compare_scenario_id?: number | null;
           compare_scenario_name?: string | null;
+          base_call_off_comparison_id?: number | null;
+          base_call_off_name?: string | null;
+          compare_call_off_comparison_id?: number | null;
+          compare_call_off_name?: string | null;
           is_auto?: number;
         }[]
       >(`/scenarios${params?.archived ? '?archived=1' : ''}`),
@@ -2170,7 +2192,14 @@ export const api = {
         yearTo: number;
         scenarioId: number | null;
         machines: any[];
-        compare: { compare_mode: 'live' | 'scenario'; compare_scenario_id: number | null; compare_name: string; scenario_name: string };
+        compare: {
+          compare_mode: 'live' | 'scenario' | 'calloff';
+          compare_scenario_id: number | null;
+          compare_call_off_comparison_id?: number | null;
+          base_call_off_comparison_id?: number | null;
+          compare_name: string;
+          scenario_name: string;
+        };
       }>(`/scenarios/${id}/compare/calculator${toQuery(params ?? {})}`),
     comparePeriodBreakdown: (
       id: number,
@@ -2205,9 +2234,13 @@ export const api = {
         source_call_off_comparison_id?: number | null;
         archived_at?: string | null;
         is_confidential?: boolean | number;
-        compare_mode?: 'live' | 'scenario' | null;
+        compare_mode?: 'live' | 'scenario' | 'calloff' | null;
         compare_scenario_id?: number | null;
         compare_scenario_name?: string | null;
+        base_call_off_comparison_id?: number | null;
+        base_call_off_name?: string | null;
+        compare_call_off_comparison_id?: number | null;
+        compare_call_off_name?: string | null;
         is_auto?: number;
         snapshot: any;
       }>(`/scenarios/${id}`),
@@ -2216,8 +2249,10 @@ export const api = {
       scenario_scope: string;
       sourceScenarioId?: number | null;
       sourceCallOffComparisonId?: number | null;
-      compareMode?: 'live' | 'scenario' | null;
+      baseCallOffComparisonId?: number | null;
+      compareMode?: 'live' | 'scenario' | 'calloff' | null;
       compareScenarioId?: number | null;
+      compareCallOffComparisonId?: number | null;
       confidential?: boolean;
     }) =>
       request<{
@@ -2461,7 +2496,7 @@ export const api = {
       fd.append('name', body.name);
       if (body.notes?.trim()) fd.append('notes', body.notes.trim());
       fd.append('file', body.file);
-      const res = await fetch(`${BASE}/call-offs`, {
+      const res = await apiFetch(`${BASE}/call-offs`, {
         method: 'POST',
         body: fd,
         credentials: 'include',
@@ -2493,7 +2528,7 @@ export const api = {
     downloadSourceFile: async (id: number, filename: string) => {
       let res: Response;
       try {
-        res = await fetch(`${BASE}/call-offs/${id}/source-file`, { credentials: 'include', cache: 'no-store' });
+        res = await apiFetch(`${BASE}/call-offs/${id}/source-file`, { credentials: 'include', cache: 'no-store' });
       } catch (e) {
         throw mapFetchFailure(e);
       }
@@ -2512,7 +2547,7 @@ export const api = {
     downloadUnmatchedReport: async (id: number, filename: string) => {
       let res: Response;
       try {
-        res = await fetch(`${BASE}/call-offs/${id}/unmatched-report`, { credentials: 'include', cache: 'no-store' });
+        res = await apiFetch(`${BASE}/call-offs/${id}/unmatched-report`, { credentials: 'include', cache: 'no-store' });
       } catch (e) {
         throw mapFetchFailure(e);
       }
@@ -2542,7 +2577,7 @@ export const api = {
     }> => {
       const fd = new FormData();
       fd.append('file', file);
-      const res = await fetch(`${BASE}/call-offs/${id}/import-sales-fcst`, {
+      const res = await apiFetch(`${BASE}/call-offs/${id}/import-sales-fcst`, {
         method: 'POST',
         body: fd,
         credentials: 'include',

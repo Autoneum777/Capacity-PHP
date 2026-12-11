@@ -133,6 +133,7 @@ export default function SearchableSelect({
         createPortal(
           <div
             ref={menuRef}
+            data-overlay-portal=""
             style={{
               position: 'fixed',
               top: menuPos.top,

@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 import type { AnalyticsRow, TrendTableBuildOptions } from './capacityTrends';
 import { deltaPp } from './capacityTrends';
 import { excelExportCell } from './excelExportCell';
+import { reportFileBase } from './reportFileNames';
 import type { Locale } from '../i18n/types';
 import { linesOverviewLabels, pdfAnalyticsHeaders, pdfTrendHeaders } from '../i18n/reportLabels';
 
@@ -180,5 +181,5 @@ export function downloadCapacityVisualizationExcel(input: VisualizationExcelInpu
   }
 
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '').slice(0, 12);
-  XLSX.writeFile(wb, `capacity-wizualizacja-${stamp}.xlsx`);
+  XLSX.writeFile(wb, `${reportFileBase(input.locale, 'dataVisualization')}-${stamp}.xlsx`);
 }

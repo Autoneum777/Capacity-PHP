@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/sonar_import_reports.php';
+require_once __DIR__ . '/report_i18n.php';
 
 /*
  * Wolumeny SONAR (Excel) — zastępują wolumeny produkcyjne detali.
@@ -1231,11 +1232,11 @@ const DESIGNATIONS_MULTI_PROJECT_FILENAME = 'referencje_w_wielu_projektach.xlsx'
 function sonar_volumes_reason_label(string $reason): string
 {
     return match ($reason) {
-        'no_code' => 'brak numeru SONAR w bazie',
-        'not_in_file' => 'numer SONAR nie występuje w pliku',
-        'status_excluded' => 'numer SONAR jest w pliku tylko w wykluczonych statusach',
-        'no_share' => 'brak udziału wolumenu SONAR',
-        'partial' => 'część numerów SONAR nie występuje w pliku',
+        'no_code' => rl('brak numeru SONAR w bazie'),
+        'not_in_file' => rl('numer SONAR nie występuje w pliku'),
+        'status_excluded' => rl('numer SONAR jest w pliku tylko w wykluczonych statusach'),
+        'no_share' => rl('brak udziału wolumenu SONAR'),
+        'partial' => rl('część numerów SONAR nie występuje w pliku'),
         default => $reason,
     };
 }
@@ -1321,7 +1322,7 @@ function sonar_volumes_import_run_request(PDO $pdo): void
     $selected = json_decode((string) ($_POST['part_selection'] ?? '{}'), true);
     $plan = sonar_volumes_build_plan($pdo, $read['volumes'], $cfg, $read['codes_info'], is_array($selected) ? $selected : []);
     if ($dryRun && trim((string) ($_POST['diff_xlsx'] ?? '')) === '1') {
-        sonar_volumes_send_xlsx(sonar_volumes_diff_xlsx($plan, $cfg), SONAR_VOLUMES_DIFF_FILENAME);
+        sonar_volumes_send_xlsx(sonar_volumes_diff_xlsx($plan, $cfg), rl(SONAR_VOLUMES_DIFF_FILENAME));
     }
     $response = [
         'project_updates' => $plan['project_updates'],
@@ -1362,7 +1363,7 @@ function sonar_volumes_import_run_request(PDO $pdo): void
     try {
         $autoScenario = scenario_create_auto(
             $pdo,
-            'Automatyczny zrzut wersji produkcyjnej sprzed importu wolumenów SONAR (' . date('Y-m-d H:i') . ', ' . $author . '). Służy do porównania wolumenów i obciążenia przed / po imporcie.'
+            rl('Automatyczny zrzut wersji produkcyjnej sprzed importu wolumenów SONAR ({when}, {author}). Służy do porównania wolumenów i obciążenia przed / po imporcie.', ['when' => date('Y-m-d H:i'), 'author' => $author])
         );
     } catch (Throwable $e) {
         json_response(500, ['error' => 'Nie udało się utworzyć automatycznego scenariusza sprzed importu — import przerwany: ' . $e->getMessage()]);
@@ -1387,21 +1388,22 @@ function sonar_volumes_import_run_request(PDO $pdo): void
         try {
             $saved[] = sonar_report_store($pdo, $batch, $kind, $description, $bytes(), $author, $autoScenario['id']);
         } catch (Throwable $e) {
-            $reportErrors[] = (SONAR_REPORT_KINDS[$kind]['label'] ?? $kind) . ': ' . $e->getMessage();
+            $reportErrors[] = (isset(SONAR_REPORT_KINDS[$kind]) ? rl(SONAR_REPORT_KINDS[$kind]['label']) : $kind) . ': ' . $e->getMessage();
         }
     };
-    $store('diff', 'Wolumeny każdego roku przed i po imporcie, EOP przed i po.', static fn(): string => sonar_volumes_diff_xlsx($plan, $cfg));
+    $store('diff', rl('Wolumeny każdego roku przed i po imporcie, EOP przed i po.'), static fn(): string => sonar_volumes_diff_xlsx($plan, $cfg));
     if ($mismatchBytes !== null) {
-        $store('mismatch', 'Detale z bazy bez odpowiednika w pliku i numery z pliku bez odpowiednika w bazie.', static fn(): string => $mismatchBytes);
+        $store('mismatch', rl('Detale z bazy bez odpowiednika w pliku i numery z pliku bez odpowiednika w bazie.'), static fn(): string => $mismatchBytes);
     }
     if ($multiProjectBytes !== null) {
-        $store('multi_project', 'Referencje występujące w wielu projektach (stan sprzed importu).', static fn(): string => $multiProjectBytes);
+        $store('multi_project', rl('Referencje występujące w wielu projektach (stan sprzed importu).'), static fn(): string => $multiProjectBytes);
     }
-    $store('load_diff', 'Maszyny z największymi różnicami obciążenia po imporcie (wzrosty i spadki). Stan przed: scenariusz ' . $autoScenario['name'] . '.', static function () use ($pdo, $autoScenario, $plan): string {
+    $store('load_diff', rl('Maszyny z największymi różnicami obciążenia po imporcie (wzrosty i spadki). Stan przed: scenariusz {name}.', ['name' => $autoScenario['name']]), static function () use ($pdo, $autoScenario, $plan): string {
         [$yearFrom, $yearTo] = sonar_report_year_range($plan);
         $diff = sonar_report_load_diff($pdo, $autoScenario['id'], $yearFrom, $yearTo);
         return sonar_report_load_diff_xlsx($diff, ['imported_at' => date('Y-m-d H:i:s'), 'scenario_name' => $autoScenario['name']]);
     });
+    $response['batch'] = $batch;
     $response['saved_reports'] = $saved;
     $response['report_errors'] = $reportErrors;
     $response['diff_report_file'] = null;
@@ -1436,7 +1438,7 @@ function sonar_volumes_report_request(PDO $pdo): void
     $cfg = sonar_volumes_request_config($pdo);
     $read = sonar_volumes_read_or_fail($path, $cfg);
     $plan = sonar_volumes_build_plan($pdo, $read['volumes'], $cfg, $read['codes_info']);
-    sonar_volumes_send_xlsx(sonar_volumes_report_xlsx($pdo, $plan, $read, $cfg), SONAR_VOLUMES_REPORT_FILENAME);
+    sonar_volumes_send_xlsx(sonar_volumes_report_xlsx($pdo, $plan, $read, $cfg), rl(SONAR_VOLUMES_REPORT_FILENAME));
 }
 
 const SONAR_VOLUMES_DIFF_FILENAME = 'sonar_raport_roznic.xlsx';
@@ -1445,12 +1447,12 @@ const SONAR_VOLUMES_DIFF_FILENAME = 'sonar_raport_roznic.xlsx';
 function sonar_volumes_diff_xlsx(array $plan, array $cfg): string
 {
     $years = $plan['diff_years'];
-    $headers = ['alias', 'sap', 'opis', 'projekt', 'EOP przed', 'EOP po'];
+    $headers = ['alias', 'sap', rl('opis'), rl('projekt'), rl('EOP przed'), rl('EOP po')];
     foreach ($years as $y) {
-        $headers[] = 'wolumen ' . $y . ' przed';
-        $headers[] = 'wolumen ' . $y . ' po';
+        $headers[] = rl('wolumen {year} przed', ['year' => $y]);
+        $headers[] = rl('wolumen {year} po', ['year' => $y]);
     }
-    $headers[] = 'zmiana';
+    $headers[] = rl('zmiana');
     $num = static fn(?float $v): int|string => $v === null ? '' : (int) round($v);
     $rows = [];
     $changedRows = 0;
@@ -1460,7 +1462,7 @@ function sonar_volumes_diff_xlsx(array $plan, array $cfg): string
             $row[] = $num($r['years'][$y]['before'] ?? null);
             $row[] = $num($r['years'][$y]['after'] ?? null);
         }
-        $row[] = implode('; ', $r['flags']);
+        $row[] = implode('; ', array_map(static fn(string $flag): string => rl($flag), $r['flags']));
         $rows[] = $row;
         if ($r['flags'] !== ['Bez zmian']) {
             $changedRows++;
@@ -1468,21 +1470,21 @@ function sonar_volumes_diff_xlsx(array $plan, array $cfg): string
     }
     $summary = $plan['summary'];
     $summaryRows = [
-        ['Rok bieżący (od tego roku wolumeny są nadpisywane; lata wcześniejsze bez zmian)', $plan['current_year']],
-        ['Wybrane statusy z pliku', $cfg['statuses'] === [] ? 'wszystkie' : implode(', ', $cfg['statuses'])],
-        ['Części (detal w projekcie) nadpisane', $summary['parts_to_update']],
-        ['Części ze zmianą wolumenu', $summary['parts_changed']],
-        ['Części z wyzerowanym (skasowanym) wolumenem', $summary['parts_zeroed']],
-        ['Projekty z przedłużonym EOP', $summary['eop_extended_projects']],
-        ['Lata z pliku przed SOP projektu (pominięte)', $summary['years_before_sop']],
-        ['Wiersze w arkuszu Roznice ze zmianą', $changedRows],
+        [rl('Rok bieżący (od tego roku wolumeny są nadpisywane; lata wcześniejsze bez zmian)'), $plan['current_year']],
+        [rl('Wybrane statusy z pliku'), $cfg['statuses'] === [] ? rl('wszystkie') : implode(', ', $cfg['statuses'])],
+        [rl('Części (detal w projekcie) nadpisane'), $summary['parts_to_update']],
+        [rl('Części ze zmianą wolumenu'), $summary['parts_changed']],
+        [rl('Części z wyzerowanym (skasowanym) wolumenem'), $summary['parts_zeroed']],
+        [rl('Projekty z przedłużonym EOP'), $summary['eop_extended_projects']],
+        [rl('Lata z pliku przed SOP projektu (pominięte)'), $summary['years_before_sop']],
+        [rl('Wiersze w arkuszu {sheet} ze zmianą', ['sheet' => rl('Roznice')]), $changedRows],
     ];
     foreach ($plan['project_updates'] as $u) {
-        $summaryRows[] = ['Przedłużono EOP: ' . $u['project'], $u['old_eop'] . ' → ' . $u['new_eop']];
+        $summaryRows[] = [rl('Przedłużono EOP: {project}', ['project' => $u['project']]), $u['old_eop'] . ' → ' . $u['new_eop']];
     }
     return data_import_xlsx_build([
-        ['name' => 'Roznice', 'headers' => $headers, 'rows' => $rows],
-        ['name' => 'Podsumowanie', 'headers' => ['pozycja', 'wartosc'], 'rows' => $summaryRows],
+        ['name' => rl('Roznice'), 'headers' => $headers, 'rows' => $rows],
+        ['name' => rl('Podsumowanie'), 'headers' => [rl('pozycja'), rl('wartosc')], 'rows' => $summaryRows],
     ]);
 }
 
@@ -1499,7 +1501,7 @@ function sonar_volumes_save_diff_report(array $plan, array $cfg): ?string
         if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
             return null;
         }
-        $name = 'sonar_roznice_' . date('Ymd_His') . '.xlsx';
+        $name = rl('sonar_roznice') . '_' . date('Ymd_His') . '.xlsx';
         if (@file_put_contents($dir . DIRECTORY_SEPARATOR . $name, sonar_volumes_diff_xlsx($plan, $cfg)) === false) {
             return null;
         }
@@ -1513,7 +1515,7 @@ function sonar_volumes_download_diff_report(PDO $pdo): void
 {
     require_permission($pdo, 'admin_settings.view');
     $name = basename((string) ($_GET['file'] ?? ''));
-    if (preg_match('/^sonar_roznice_\d{8}_\d{6}\.xlsx$/', $name) !== 1) {
+    if (preg_match('/^[A-Za-z0-9_]+_\d{8}_\d{6}\.xlsx$/', $name) !== 1) {
         json_response(400, ['error' => 'Nieprawidłowa nazwa pliku raportu.']);
     }
     $path = sonar_volumes_reports_dir() . DIRECTORY_SEPARATOR . $name;
@@ -1560,28 +1562,28 @@ function sonar_volumes_report_xlsx(PDO $pdo, array $plan, array $read, array $cf
     $summary = $plan['summary'];
     $designationsTotal = (int) $pdo->query('SELECT COUNT(*) FROM part_designations')->fetchColumn();
     $summaryRows = [
-        ['Arkusz pliku', $read['stats']['sheet']],
-        ['Wiersz nagłówka', $read['stats']['header_row']],
-        ['Wiersze danych w pliku', $read['stats']['rows_total']],
-        ['Wiersze uwzględnione (po filtrze statusów)', $read['stats']['rows_used']],
-        ['Wybrane statusy', $cfg['statuses'] === [] ? 'wszystkie' : implode(', ', $cfg['statuses'])],
-        ['Numery SONAR w pliku', $summary['file_codes_all']],
-        ['Referencje w bazie (lista detali)', $designationsTotal],
-        ['Referencje w bazie bez numeru SONAR', $summary['designations_without_code']],
-        ['Referencje z bazy bez odpowiednika w pliku (arkusz Baza_bez_odpowiednika)', $summary['db_unmatched']],
-        ['Numery z pliku bez odpowiednika w bazie (arkusz Plik_bez_odpowiednika)', $summary['file_codes_unassigned']],
+        [rl('Arkusz pliku'), $read['stats']['sheet']],
+        [rl('Wiersz nagłówka'), $read['stats']['header_row']],
+        [rl('Wiersze danych w pliku'), $read['stats']['rows_total']],
+        [rl('Wiersze uwzględnione (po filtrze statusów)'), $read['stats']['rows_used']],
+        [rl('Wybrane statusy'), $cfg['statuses'] === [] ? rl('wszystkie') : implode(', ', $cfg['statuses'])],
+        [rl('Numery SONAR w pliku'), $summary['file_codes_all']],
+        [rl('Referencje w bazie (lista detali)'), $designationsTotal],
+        [rl('Referencje w bazie bez numeru SONAR'), $summary['designations_without_code']],
+        [rl('Referencje z bazy bez odpowiednika w pliku (arkusz {sheet})', ['sheet' => rl('Baza_bez_odpowiednika')]), $summary['db_unmatched']],
+        [rl('Numery z pliku bez odpowiednika w bazie (arkusz {sheet})', ['sheet' => rl('Plik_bez_odpowiednika')]), $summary['file_codes_unassigned']],
     ];
 
     return data_import_xlsx_build([
-        ['name' => 'Podsumowanie', 'headers' => ['pozycja', 'wartosc'], 'rows' => $summaryRows],
+        ['name' => rl('Podsumowanie'), 'headers' => [rl('pozycja'), rl('wartosc')], 'rows' => $summaryRows],
         [
-            'name' => 'Baza_bez_odpowiednika',
-            'headers' => ['id', 'numer_sap', 'alias', 'opis', 'numery_sonar_i_udzial', 'powod', 'brakujace_numery_w_pliku', 'liczba_projektow', 'projekty'],
+            'name' => rl('Baza_bez_odpowiednika'),
+            'headers' => ['id', rl('numer_sap'), 'alias', rl('opis'), rl('numery_sonar_i_udzial'), rl('powod'), rl('brakujace_numery_w_pliku'), rl('liczba_projektow'), rl('projekty')],
             'rows' => $dbRows,
         ],
         [
-            'name' => 'Plik_bez_odpowiednika',
-            'headers' => ['sonar_part_code', 'sonar_part_name', 'customer_part_no', 'sap_z_pliku', 'liczba_wierszy', 'lata', 'wolumen_suma_wierszy', 'statusy'],
+            'name' => rl('Plik_bez_odpowiednika'),
+            'headers' => ['sonar_part_code', 'sonar_part_name', 'customer_part_no', rl('sap_z_pliku'), rl('liczba_wierszy'), rl('lata'), rl('wolumen_suma_wierszy'), rl('statusy')],
             'rows' => $fileRows,
         ],
     ]);
@@ -1661,13 +1663,13 @@ function sonar_volumes_multi_project_xlsx(PDO $pdo): string
 
     return data_import_xlsx_build([
         [
-            'name' => 'Referencje',
-            'headers' => ['id', 'numer_sap', 'alias', 'opis', 'numery_sonar_i_udzial', 'liczba_projektow', 'projekty'],
+            'name' => rl('Referencje'),
+            'headers' => ['id', rl('numer_sap'), 'alias', rl('opis'), rl('numery_sonar_i_udzial'), rl('liczba_projektow'), rl('projekty')],
             'rows' => $summaryRows,
         ],
         [
-            'name' => 'Szczegoly',
-            'headers' => ['id_detalu', 'numer_sap', 'alias', 'opis', 'klient', 'projekt', 'status_projektu', 'sop', 'eop', 'strona', 'tryb_wolumenu'],
+            'name' => rl('Szczegoly'),
+            'headers' => [rl('id_detalu'), rl('numer_sap'), 'alias', rl('opis'), rl('klient'), rl('projekt'), rl('status_projektu'), 'sop', 'eop', rl('strona'), rl('tryb_wolumenu')],
             'rows' => $detailRows,
         ],
     ]);

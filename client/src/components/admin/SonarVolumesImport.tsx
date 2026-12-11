@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, type SonarVolumesConfig, type SonarVolumesRunResult } from '../../api/client';
+import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/I18nContext';
 import SonarMultiProjectDialog, { type SonarYearSelection } from './SonarMultiProjectDialog';
 
@@ -41,6 +43,8 @@ const fmt = (value: number) => value.toLocaleString(undefined, { maximumFraction
 
 export default function SonarVolumesImport() {
   const { t, te } = useI18n();
+  const { hasPermission } = useAuth();
+  const [lastBatch, setLastBatch] = useState<string | null>(null);
   const [cfg, setCfg] = useState<SonarVolumesConfig>(EMPTY_CONFIG);
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -194,6 +198,7 @@ export default function SonarVolumesImport() {
     setBusy(dryRun ? 'preview' : 'import');
     setError('');
     setMessage('');
+    if (!dryRun) setLastBatch(null);
     api.admin.sonarVolumes
       .run(file, {
         config: cfg,
@@ -226,6 +231,7 @@ export default function SonarVolumesImport() {
             parts.push(t('scenarioCompare.sonarReportsFailed', { errors: r.report_errors.join('; ') }));
           }
           setMessage(parts.join(' '));
+          setLastBatch(r.batch ?? null);
           setConfirm('');
           setFile(null);
           setKnownStatuses(null);
@@ -406,6 +412,24 @@ export default function SonarVolumesImport() {
 
       {error ? <p style={{ color: '#c62828', fontSize: 14 }}>{error}</p> : null}
       {message ? <p style={{ color: '#2e7d32', fontSize: 14 }}>{message}</p> : null}
+      {lastBatch && hasPermission('admin_attachments.view') ? (
+        <p style={{ margin: '0 0 12px' }}>
+          <Link
+            to={`/administracja/zalaczniki#sonar-batch-${lastBatch}`}
+            style={{
+              display: 'inline-block',
+              padding: '0.5rem 1rem',
+              background: '#00838f',
+              color: 'white',
+              borderRadius: 4,
+              textDecoration: 'none',
+              fontSize: 14,
+            }}
+          >
+            {t('scenarioCompare.openAttachments')}
+          </Link>
+        </p>
+      ) : null}
 
       {result ? (
         <div style={{ border: '1px solid #e0e0e0', borderRadius: 6, padding: '10px 12px', marginBottom: 12, fontSize: 13, lineHeight: 1.5 }}>

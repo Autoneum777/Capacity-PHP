@@ -6,6 +6,7 @@ import { api, type ScenarioAllocationReportRow } from '../api/client';
 import { useI18n } from '../context/I18nContext';
 import type { Locale } from '../i18n/types';
 import { pdfSafe } from '../utils/pdfText';
+import { reportFileBase } from '../utils/reportFileNames';
 
 type Report = { rows: ScenarioAllocationReportRow[] };
 
@@ -148,7 +149,7 @@ export default function ScenarioMoveReport({ scenarioId }: { scenarioId: number 
       styles: { fontSize: 7, cellPadding: 3 },
       headStyles: { fillColor: [21, 101, 192] },
     });
-    doc.save(`raport_ruchow_scenariusz_${scenarioId}.pdf`);
+    doc.save(`${reportFileBase(locale, 'scenarioMoveReport')}_${scenarioId}.pdf`);
   };
 
   const downloadExcel = () => {
@@ -156,7 +157,7 @@ export default function ScenarioMoveReport({ scenarioId }: { scenarioId: number 
     const sheet = XLSX.utils.aoa_to_sheet([exportHeaders, ...exportRows]);
     sheet['!cols'] = [{ wch: 22 }, { wch: 22 }, { wch: 38 }, { wch: 10 }, { wch: 18 }, { wch: 22 }, { wch: 22 }, { wch: 15 }];
     XLSX.utils.book_append_sheet(workbook, sheet, t('scenarios.moveReportMoves'));
-    XLSX.writeFile(workbook, `raport_ruchow_scenariusz_${scenarioId}.xlsx`);
+    XLSX.writeFile(workbook, `${reportFileBase(locale, 'scenarioMoveReport')}_${scenarioId}.xlsx`);
   };
 
   const renderYear = (row: ScenarioAllocationReportRow) => (

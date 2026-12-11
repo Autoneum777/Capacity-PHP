@@ -12,6 +12,7 @@ import {
   type DataVizPdfStrings,
 } from '../i18n/reportLabels';
 import { pdfSafe } from './pdfText';
+import { reportFileBase } from './reportFileNames';
 
 export type VisualizationPdfSection = {
   title: string;
@@ -640,6 +641,6 @@ export async function downloadCapacityVisualizationPdf(input: VisualizationPdfIn
   }
 
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '').slice(0, 12);
-  doc.save(`capacity-wizualizacja-${stamp}.pdf`);
+  doc.save(`${reportFileBase(input.locale, 'dataVisualization')}-${stamp}.pdf`);
 }
 

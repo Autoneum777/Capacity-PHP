@@ -20,7 +20,7 @@ type Designation = {
   sonar_part_code?: string | null;
   sonar_volume_share?: number | null;
   sonar?: { code: string; share: number | null }[];
-  projects?: { id: number; name: string }[];
+  projects?: { id: number; name: string; status?: string }[];
   machine_lines?: string[];
 };
 
@@ -275,6 +275,15 @@ export default function SettingsDesignations() {
     setEditSonar(sonarDraftsFrom(d));
   };
 
+  /** Komunikat przed dezaktywacją; gdy detal jest w aktywnych projektach — wymienia je. Zwraca false, gdy użytkownik anuluje. */
+  const confirmDeactivate = (d: Designation): boolean => {
+    const activeProjects = (d.projects ?? []).filter((p) => p.status === 'active');
+    if (activeProjects.length === 0) return window.confirm(t('designations.deactivateConfirm'));
+    const shown = activeProjects.slice(0, 10).map((p) => p.name).join(', ');
+    const names = activeProjects.length > 10 ? `${shown}, …` : shown;
+    return window.confirm(t('designations.deactivateActiveProjects', { count: activeProjects.length, projects: names }));
+  };
+
   const saveEdit = () => {
     if (!canEdit || !editModal) return;
     const sap_number = editSap.trim();
@@ -286,6 +295,7 @@ export default function SettingsDesignations() {
       setSaveError(sonarError);
       return;
     }
+    if (editStatus === 'inactive' && editModal.status !== 'inactive' && !confirmDeactivate(editModal)) return;
     setSaveError(null);
     setSaving(true);
     api.settings.designations
@@ -314,7 +324,7 @@ export default function SettingsDesignations() {
   const toggleStatus = (d: Designation) => {
     if (!canEdit || statusBusyId !== null) return;
     const inactive = d.status === 'inactive';
-    if (!inactive && !window.confirm(t('designations.deactivateConfirm'))) return;
+    if (!inactive && !confirmDeactivate(d)) return;
     setStatusBusyId(d.id);
     api.settings.designations
       .update(d.id, { status: inactive ? 'active' : 'inactive' })

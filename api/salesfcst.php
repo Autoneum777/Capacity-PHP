@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/bundle_import.php';
+require_once __DIR__ . '/report_i18n.php';
 
 const SALESFCST_COL_DATE = 26;
 const SALESFCST_COL_QTY = 27;
@@ -348,7 +349,7 @@ function salesfcst_save_unmatched(int $comparisonId, array $rows): void
     if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
         throw new RuntimeException('Nie udało się zapisać raportu niedopasowanych referencji.');
     }
-    $lines = ["\u{FEFF}sap_ref;row_count;total_quantity"];
+    $lines = ["\u{FEFF}" . rl('sap_ref;liczba_wierszy;suma_ilosci')];
     foreach ($rows as $row) {
         $lines[] = $row['sap_ref'] . ';' . $row['row_count'] . ';' . $row['total_quantity'];
     }

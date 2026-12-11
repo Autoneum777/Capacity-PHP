@@ -1243,12 +1243,38 @@ function calc_project_label(array $op): string
     return $client !== '' ? $client : '—';
 }
 
-function calc_year_markers(array $ops, int $year): array
+/**
+ * Operacja przeniesiona w całości na inną maszynę w tym roku: wolumen wyzerowany przez przeniesienie (źródło
+ * allocation, bez wolumenu „przed”) i istnieje potomek z przeniesienia. Taka operacja nie niesie już znacznika
+ * SOP/EOP — znacznik idzie z detalem na maszynę docelową (potomek ma SOP/EOP projektu).
+ */
+function calc_op_moved_out_in_year(array $op, int $year, array $ctx): bool
+{
+    $id = isset($op['operation_id']) ? (int) $op['operation_id'] : 0;
+    if ($id <= 0) {
+        return false;
+    }
+    $row = $ctx['opVolumes'][$year][$id] ?? null;
+    if ($row === null || (string) ($row['source'] ?? '') !== 'allocation') {
+        return false;
+    }
+    $value = is_numeric($row['volume_value'] ?? null) ? (float) $row['volume_value'] : 0.0;
+    $before = is_numeric($row['volume_value_before'] ?? null) ? (float) $row['volume_value_before'] : 0.0;
+    if ($value > 1e-9 || $before > 1e-9) {
+        return false;
+    }
+    return ($ctx['childrenByParent'][$id] ?? []) !== [];
+}
+
+function calc_year_markers(array $ops, int $year, ?array $ctx = null): array
 {
     $hasSop = false;
     $hasEop = false;
     $months = [];
     foreach ($ops as $op) {
+        if ($ctx !== null && calc_op_moved_out_in_year($op, $year, $ctx)) {
+            continue;
+        }
         foreach (['sop' => 'has_sop', 'eop' => 'has_eop'] as $field => $flag) {
             $parsed = calc_parse_sop_eop($op[$field] ?? null);
             if ($parsed === null || (int) $parsed['year'] !== $year) {
@@ -1495,7 +1521,7 @@ function calculator_period_breakdown(PDO $pdo): array
         $isBaseline = (int) ($machine['is_baseline'] ?? 0) === 1;
         $machineOps = $isBaseline ? ($baseline['ops'][$machineId] ?? []) : ($ops[$machineId] ?? []);
         $settings = baseline_volume_settings($baseSettings, $machine);
-        $markers = calc_year_markers($machineOps, $year);
+        $markers = calc_year_markers($machineOps, $year, $ctx);
         $availability = calc_machine_availability($machine, $settings, $machineOee);
         $workWeeks = (float) ($settings['working_weeks_per_year'] ?? 48);
         $months = [];
@@ -1576,13 +1602,14 @@ function calculator_sop_eop_markers(PDO $pdo): array
     }
     $ops = calculator_merge_ops(calculator_operations($pdo, array_keys($machines)), calculator_rfq_operations($pdo));
     $baseline = baseline_bundle($pdo);
+    $ctx = calc_context($pdo);
     $out = [];
     foreach ($machines as $machineId => $machine) {
         $isBaseline = (int) ($machine['is_baseline'] ?? 0) === 1;
         $machineOps = $isBaseline ? ($baseline['ops'][$machineId] ?? []) : ($ops[$machineId] ?? []);
         $years = [];
         for ($year = $yearFrom; $year <= $yearTo; $year++) {
-            $markers = calc_year_markers($machineOps, $year);
+            $markers = calc_year_markers($machineOps, $year, $ctx);
             $years[$year] = [
                 'has_sop' => $markers['has_sop'],
                 'has_eop' => $markers['has_eop'],

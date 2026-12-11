@@ -1,14 +1,12 @@
 <?php
 declare(strict_types=1);
 
-/** Locale for Excel _INSTRUKCJA sheets (pl | en | de; unknown → en). */
+require_once __DIR__ . '/report_i18n.php';
+
+/** Locale for Excel _INSTRUKCJA sheets (pl | en | de) — z query `locale` albo nagłówka X-App-Locale. */
 function import_request_locale(): string
 {
-    $raw = strtolower(trim((string) ($_GET['locale'] ?? '')));
-    return match ($raw) {
-        'pl', 'en', 'de' => $raw,
-        default => 'en',
-    };
+    return report_locale();
 }
 
 function import_readme_header(string $locale): string

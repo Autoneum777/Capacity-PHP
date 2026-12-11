@@ -6,6 +6,7 @@ import { useContractVolumes } from '../context/ContractVolumesContext';
 import { useAuth } from '../context/AuthContext';
 import { useI18n } from '../context/I18nContext';
 import { localeDateTime } from '../i18n/reportLabels';
+import { reportFileBase as localizedReportFileBase } from '../utils/reportFileNames';
 import { api } from '../api/client';
 import ScenarioMoveReport from './ScenarioMoveReport';
 import SearchableSelect from '../components/SearchableSelect';
@@ -1440,13 +1441,18 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
       .then(async (s) => {
         if (cancelled) return;
         setActiveScenario(scenarioId, s.name);
-        if (s.compare_mode === 'live' || s.compare_mode === 'scenario') {
+        if (s.compare_mode === 'live' || s.compare_mode === 'scenario' || s.compare_mode === 'calloff') {
+          const baseCallOffId = s.base_call_off_comparison_id ?? 0;
           setScenarioCompare({
-            scenarioName: s.name,
+            // Punkt wyjścia z Call offs: wersja A to lista Call offs (nie sam scenariusz-kontener).
+            scenarioName:
+              baseCallOffId > 0 ? s.base_call_off_name || t('scenarioCompare.callOffId', { id: baseCallOffId }) : s.name,
             targetName:
               s.compare_mode === 'live'
                 ? t('scenarioCompare.liveName')
-                : s.compare_scenario_name || `#${s.compare_scenario_id ?? ''}`,
+                : s.compare_mode === 'calloff'
+                  ? s.compare_call_off_name || t('scenarioCompare.callOffId', { id: s.compare_call_off_comparison_id ?? '' })
+                  : s.compare_scenario_name || `#${s.compare_scenario_id ?? ''}`,
           });
         }
         const coId = s.source_call_off_comparison_id;
@@ -2408,7 +2414,7 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
         },
       });
 
-      doc.save(`kalkulator_widok_${reportFileStamp()}.pdf`);
+      doc.save(`${localizedReportFileBase(locale, 'calculatorView')}_${reportFileStamp()}.pdf`);
       setReportMessage(t('calculator.reportPdfOk'));
     } catch (e: any) {
       setReportMessage(te(e?.message) || t('calculator.reportPdfFail'));
@@ -2609,8 +2615,8 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
       ].filter((c) => c.key === 'year' || settingsRows.some((r) => hasVal(r[c.key])));
       const reportStamp = reportFileStamp();
       const reportFileBase = callOffMode
-        ? `raport_calloffs_${reportStamp}`
-        : `raport_kalkulator_${reportStamp}`;
+        ? `${localizedReportFileBase(locale, 'callOffsReport')}_${reportStamp}`
+        : `${localizedReportFileBase(locale, 'calculatorReport')}_${reportStamp}`;
       const callOffInfoRows: [string, string][] = callOffMode
         ? [
             [t('reports.calculator.callOffComparison'), callOffMeta?.name ?? String(callOffComparisonId ?? '')],
@@ -4670,7 +4676,10 @@ function AllocationModal({
     const u = (op?.effective_volume_unit ?? op?.volume_unit ?? 'annual') as VolumeUnit;
     return volumeToWeeklyClient(v, u, 48);
   };
-  const yearRange = Array.from({ length: yearTo - yearFrom + 1 }, (_, i) => yearFrom + i);
+  const yearRange = useMemo(
+    () => Array.from({ length: yearTo - yearFrom + 1 }, (_, i) => yearFrom + i),
+    [yearFrom, yearTo]
+  );
   const defaultYear = preselectedYear ?? yearFrom;
   const initialPeriodScope: AllocationPeriodScope =
     preselectedWeek != null ? 'fromWeek' : preselectedMonth != null ? 'fromMonth' : 'year';
@@ -4688,6 +4697,9 @@ function AllocationModal({
   const [candidates, setCandidates] = useState<any[]>([]);
   const [operations, setOperations] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  /** Po pierwszym załadowaniu kolejne odświeżenia (zmiana roku itp.) nie chowają treści okna. */
+  const [loadedOnce, setLoadedOnce] = useState(false);
+  const allocationLoadSeq = useRef(0);
   /** Klucze grup detali (project:part:phase) — multiwybór. */
   const [selectedGroupKeys, setSelectedGroupKeys] = useState<string[]>([]);
   const [opFilterQuery, setOpFilterQuery] = useState('');
@@ -4783,6 +4795,7 @@ function AllocationModal({
 
   useEffect(() => {
     setPerYearValues((prev) => {
+      if (yearRange.every((y) => prev[y])) return prev;
       const next = { ...prev };
       yearRange.forEach((y) => {
         if (!next[y]) next[y] = { value: '', unit: volumeUnit };
@@ -4791,17 +4804,20 @@ function AllocationModal({
     });
   }, [yearRange, volumeUnit]);
 
+  /**
+   * Synchronizacja tylko w jedną stronę na tryb: w trybie wielu lat rok podglądu idzie za listą,
+   * w trybie jednego roku lista idzie za rokiem — oba kierunki naraz zapętlały okno (rok skakał w kółko).
+   */
   useEffect(() => {
+    if (yearMode !== 'multi') return;
     if (selectedYears.length === 0) return;
     if (selectedYears.includes(year)) return;
     setYear(selectedYears[0]);
-  }, [selectedYears, year]);
+  }, [yearMode, selectedYears, year]);
 
-  /** W trybie jednego roku lista wykonania musi być zsynchronizowana — inaczej zostają zaznaczenia z trybu wielu lat. */
   useEffect(() => {
-    if (yearMode === 'single') {
-      setSelectedYears([year]);
-    }
+    if (yearMode !== 'single') return;
+    setSelectedYears((prev) => (prev.length === 1 && prev[0] === year ? prev : [year]));
   }, [yearMode, year]);
 
   useEffect(() => {
@@ -4812,7 +4828,7 @@ function AllocationModal({
     setSelectedGroupKeys((prev) => {
       if (groupedOperations.length === 0) return [];
       const valid = prev.filter((k) => groupedOperations.some((g) => g.key === k));
-      if (valid.length > 0) return valid;
+      if (valid.length > 0) return valid.length === prev.length ? prev : valid;
       const firstVol = groupedOperations.find((g) => g.totalWeekly > 1e-9);
       const first = firstVol ?? groupedOperations[0];
       return first ? [first.key] : [];
@@ -4833,6 +4849,7 @@ function AllocationModal({
         : {};
 
   const loadAllocationData = useCallback(() => {
+    const seq = ++allocationLoadSeq.current;
     setLoading(true);
     Promise.all([
       api.allocation
@@ -4844,6 +4861,7 @@ function AllocationModal({
       api.machines.get(machineId).catch(() => null),
     ])
       .then(([cands, ops, alts, srcM]) => {
+        if (seq !== allocationLoadSeq.current) return;
         setCandidates(cands);
         setOperations(ops);
         setAlternativesList(Array.isArray(alts) ? alts : []);
@@ -4859,8 +4877,14 @@ function AllocationModal({
           const pick = free.length ? free : cands;
           return pick.length ? pick[0].machine_id : '';
         });
+        setLoadedOnce(true);
       })
-      .finally(() => setLoading(false));
+      .catch(() => {
+        /* zostaw poprzednie dane okna */
+      })
+      .finally(() => {
+        if (seq === allocationLoadSeq.current) setLoading(false);
+      });
   }, [machineId, year, scenarioId, useContractualVolumes]);
 
   useEffect(() => {
@@ -4954,9 +4978,10 @@ function AllocationModal({
         for (const y of sopEopYearsRange(op.sop ?? '', op.eop ?? '').years) union.add(y);
       }
     }
-    if (union.size === 0) return yearRange;
-    return [...union].sort((a, b) => a - b);
-  }, [operations, selectedGroups, yearRange]);
+    // Lata spoza zakresu kalkulatora nie mogą „przestawiać” roku okna (np. 2024 przy zakresie od 2025).
+    const inRange = [...union].filter((y) => y >= yearFrom && y <= yearTo).sort((a, b) => a - b);
+    return inRange.length > 0 ? inRange : yearRange;
+  }, [operations, selectedGroups, yearRange, yearFrom, yearTo]);
 
   useEffect(() => {
     if (selectedOps.length === 0 || operationSopEopYears.length === 0) return;
@@ -5959,8 +5984,11 @@ function AllocationModal({
             {executionPeriodNotice}
           </p>
         </div>
-        <p style={{ color: '#666' }}>{t('calculator.allocation.freeMachines', { year })}</p>
-        {loading ? (
+        <p style={{ color: '#666' }}>
+          {t('calculator.allocation.freeMachines', { year })}
+          {loading && loadedOnce ? <span style={{ marginLeft: 8, color: '#1565c0' }}>{t('common.loading')}</span> : null}
+        </p>
+        {loading && !loadedOnce ? (
           <p>{t('common.loading')}</p>
         ) : (
           <>
@@ -6457,7 +6485,7 @@ function AllocationModal({
                     </label>
                   </div>
                 </div>
-                <button onClick={execute} disabled={executing || candidates.length === 0 || targetId === ''} style={{ padding: '0.5rem 1rem', background: 'var(--cap-green)', color: 'white', border: 'none', borderRadius: 4 }}>{executing ? t('common.saving') : t('calculator.allocation.execute')}</button>
+                <button onClick={execute} disabled={executing || loading || candidates.length === 0 || targetId === ''} style={{ padding: '0.5rem 1rem', background: 'var(--cap-green)', color: 'white', border: 'none', borderRadius: 4 }}>{executing ? t('common.saving') : t('calculator.allocation.execute')}</button>
               </div>
             ) : (
               <p style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid #eee', color: '#666', fontSize: 14 }}>

@@ -19,9 +19,13 @@ type ScenarioRow = {
   updated_at?: string | null;
   archived_at?: string | null;
   is_confidential?: boolean | number;
-  compare_mode?: 'live' | 'scenario' | null;
+  compare_mode?: 'live' | 'scenario' | 'calloff' | null;
   compare_scenario_id?: number | null;
   compare_scenario_name?: string | null;
+  base_call_off_comparison_id?: number | null;
+  base_call_off_name?: string | null;
+  compare_call_off_comparison_id?: number | null;
+  compare_call_off_name?: string | null;
   is_auto?: number;
 };
 
@@ -92,11 +96,19 @@ export default function Scenarios() {
         : t('scenarios.sourceCallOffId', { id: s.source_call_off_comparison_id });
       return base + suffix;
     }
-    if (s.compare_mode === 'live' || s.compare_mode === 'scenario') {
+    if (s.compare_mode === 'live' || s.compare_mode === 'scenario' || s.compare_mode === 'calloff') {
+      const baseCoId = s.base_call_off_comparison_id ?? 0;
+      if (baseCoId > 0) {
+        base = t('scenarioCompare.baseCallOffLabel', { name: s.base_call_off_name || t('scenarioCompare.callOffId', { id: baseCoId }) });
+      }
       const target =
         s.compare_mode === 'live'
           ? t('scenarioCompare.liveName')
-          : s.compare_scenario_name || `#${s.compare_scenario_id ?? ''}`;
+          : s.compare_mode === 'calloff'
+            ? t('scenarioCompare.baseCallOffLabel', {
+                name: s.compare_call_off_name || t('scenarioCompare.callOffId', { id: s.compare_call_off_comparison_id ?? '' }),
+              })
+            : s.compare_scenario_name || `#${s.compare_scenario_id ?? ''}`;
       return base + t('scenarioCompare.sourceSuffix', { name: target });
     }
     return base;

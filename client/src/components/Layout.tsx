@@ -108,10 +108,16 @@ function HeaderOverflowMenu({
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) onClose();
+      const target = e.target as Node;
+      if (!rootRef.current || rootRef.current.contains(target)) return;
+      // Listy rozwijane i okna otwarte z menu renderują się w portalu (poza menu) — klik w nie nie zamyka menu.
+      if (target instanceof Element && target.closest('[data-overlay-portal]')) return;
+      onClose();
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape') return;
+      if (e.target instanceof Element && e.target.closest('[data-overlay-portal]')) return;
+      onClose();
     };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
