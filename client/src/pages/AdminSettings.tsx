@@ -5,6 +5,7 @@ import { useI18n } from '../context/I18nContext';
 import { useOcuMode } from '../context/OcuModeContext';
 import ServerStorageBrowser from '../components/admin/ServerStorageBrowser';
 import SonarVolumesImport from '../components/admin/SonarVolumesImport';
+import ToolsImportExport from '../components/admin/ToolsImportExport';
 
 export default function AdminSettings() {
   const { t, te } = useI18n();
@@ -924,6 +925,8 @@ export default function AdminSettings() {
           </button>
         </div>
       </div>
+
+      <ToolsImportExport />
 
       <div
         style={{

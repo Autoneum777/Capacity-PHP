@@ -10,6 +10,7 @@ import { reportFileBase as localizedReportFileBase } from '../utils/reportFileNa
 import { api } from '../api/client';
 import ScenarioMoveReport from './ScenarioMoveReport';
 import SearchableSelect from '../components/SearchableSelect';
+import ToolDimensionFilter from '../components/ToolDimensionFilter';
 import MultiSelectFilter from '../components/MultiSelectFilter';
 import MachineGroupsMultiFilter from '../components/MachineGroupsMultiFilter';
 import DataLoadingOverlay, { DataLoadingBadge } from '../components/DataLoadingOverlay';
@@ -3263,6 +3264,7 @@ export default function Calculator({ callOffComparisonId }: CalculatorProps = {}
         </div>
         {advancedFiltersOpen && (
           <div className="calculator-advanced-filters-grid">
+            <ToolDimensionFilter value={dimFilters} onChange={setDimFilters} />
             {(
               [
                 { key: 'width' as const, label: t('calculator.dimWidth') },

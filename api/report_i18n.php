@@ -177,6 +177,22 @@ function report_i18n_map(): array
         'autor' => ['author', 'autor'],
         'udostepniony' => ['shared', 'freigegeben'],
 
+        /* --- Raporty: narzędzia --- */
+        'Lista narzędzi' => ['Tool list', 'Werkzeugliste'],
+        'Narzędzia i operacje, do których są przypisane' => ['Tools and the operations they are assigned to', 'Werkzeuge und die Operationen, denen sie zugeordnet sind'],
+        'narzedzia' => ['tools', 'werkzeuge'],
+        'typ_faza_procesu' => ['type_process_phase', 'typ_prozessphase'],
+        'liczba_gniazd' => ['nests_total', 'anzahl_nester_gesamt'],
+        'liczba_referencji' => ['references_count', 'anzahl_referenzen'],
+        'szerokosc_mm' => ['width_mm', 'breite_mm'],
+        'glebokosc_mm' => ['depth_mm', 'tiefe_mm'],
+        'wysokosc_mm' => ['height_mm', 'hoehe_mm'],
+        'waga_kg' => ['weight_kg', 'gewicht_kg'],
+        'uwagi' => ['notes', 'bemerkungen'],
+        'narzedzie_numer_wewnetrzny' => ['tool_internal_number', 'werkzeug_interne_nummer'],
+        'narzedzie_sap' => ['tool_sap', 'werkzeug_sap'],
+        'narzedzie_typ' => ['tool_type', 'werkzeug_typ'],
+
         /* --- Raport: operacje, czas cyklu, gniazda i produkcja wspólna --- */
         'Detale: operacje, czas cyklu, gniazda i sety' => [
             'Designations: operations, cycle time, nests and sets',

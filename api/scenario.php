@@ -1670,6 +1670,15 @@ function scenario_execute_allocation(PDO $pdo, array $body): void
     $child['cycle_time_seconds'] = $cycle['cycle'];
     $child['nests_count'] = $cycle['nests'];
     $bundle['operations'][] = $child;
+    // Set zostaje setem: potomek dostaje tych samych członków co matka (is_set kopiuje się razem z operacją).
+    if ((int) ($operation['is_set'] ?? 0) === 1) {
+        foreach ($bundle['operation_set_members'] as $member) {
+            if ((int) ($member['operation_id'] ?? 0) === $operationId) {
+                $member['operation_id'] = $childId;
+                $bundle['operation_set_members'][] = $member;
+            }
+        }
+    }
     $years = [$year => true];
     foreach ($bundle['project_volumes'] as $row) {
         if ((int) ($row['project_id'] ?? 0) === (int) ($operation['project_id'] ?? 0)) {
@@ -2017,6 +2026,10 @@ function scenario_undo(PDO $pdo, int $id): void
         $parentId = (int) ($step['sourceOperationId'] ?? 0);
         $year = (int) ($step['year'] ?? 0);
         $bundle['operations'] = array_values(array_filter($bundle['operations'], fn(array $row): bool => (int) ($row['id'] ?? 0) !== $childId));
+        $bundle['operation_set_members'] = array_values(array_filter(
+            $bundle['operation_set_members'] ?? [],
+            fn(array $row): bool => (int) ($row['operation_id'] ?? 0) !== $childId
+        ));
         $bundle['operation_volume_by_year'] = array_values(array_filter(
             $bundle['operation_volume_by_year'],
             fn(array $row): bool => (int) ($row['operation_id'] ?? 0) !== $childId && !((int) ($row['operation_id'] ?? 0) === $parentId && (int) ($row['year'] ?? 0) === $year)

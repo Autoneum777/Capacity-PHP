@@ -4,6 +4,7 @@ import ProjectCopyModal from '../components/ProjectCopyModal';
 import { api } from '../api/client';
 import { confirmDelete } from '../confirmDelete';
 import SearchableSelect from '../components/SearchableSelect';
+import OperationToolsPicker from '../components/OperationToolsPicker';
 import ProjectActivateRfqMachinesModal from '../components/ProjectActivateRfqMachinesModal';
 import { machineStatusFromDb } from '../utils/machineStatusStyle';
 import { formatDetailSapAliasLabel, formatSapNumberForDisplay } from '../utils/detailLabel';
@@ -221,6 +222,12 @@ function podzialyZAlokacjiLabel(n: number, t: (k: string, p?: Record<string, str
   const mod10 = n % 10;
   if (mod10 >= 2 && mod10 <= 4) return t('projectDetailExtra.splitMany', { n });
   return t('projectDetailExtra.splitManyAlt', { n });
+}
+
+/** Narzędzia przypisane do operacji (do wyświetlenia w tabeli operacji). */
+function operationToolsText(op: any): string {
+  const tools = Array.isArray(op?.tools) ? op.tools : [];
+  return tools.length > 0 ? tools.map((tool: any) => tool.label).join(', ') : '—';
 }
 
 function groupOperationsForDisplay(operations: any[]): {
@@ -697,6 +704,7 @@ function ProjectOperationsTab({
         </td>
         <td style={{ padding: '0.75rem' }}>{detailLabelForOperation(op)}{partInactiveBadge(op)}</td>
         <td style={{ padding: '0.75rem' }}>{op.phase_name}</td>
+        <td style={{ padding: '0.75rem' }}>{operationToolsText(op)}</td>
         <td style={{ padding: '0.75rem' }}>{cycleCell(op)}</td>
         <td style={{ padding: '0.75rem' }}>{volumeCell(op)}</td>
         <td style={{ padding: '0.75rem' }}>
@@ -754,6 +762,7 @@ function ProjectOperationsTab({
             <SortableTh label={t('projectDetailExtra.machineCol')} active={opSortCol === 'machine'} direction={opSortDir} onClick={() => toggleOpSort('machine')} title={t('projectDetailExtra.sortByMachine')} />
             <SortableTh label={t('projectDetailExtra.detailCol')} active={opSortCol === 'detail'} direction={opSortDir} onClick={() => toggleOpSort('detail')} title={t('projectDetailExtra.sortByDetail')} />
             <SortableTh label={t('projectDetailExtra.phaseCol')} active={opSortCol === 'phase'} direction={opSortDir} onClick={() => toggleOpSort('phase')} title={t('projectDetailExtra.sortByPhase')} />
+            <th style={{ padding: '0.75rem', textAlign: 'left' }}>{t('operationTools.column')}</th>
             <SortableTh label={t('projectDetailExtra.cycleCol')} active={opSortCol === 'cycle'} direction={opSortDir} onClick={() => toggleOpSort('cycle')} title={t('projectDetailExtra.sortByCycle')} />
             <SortableTh label={t('projectDetailExtra.volumeCol')} active={opSortCol === 'volume'} direction={opSortDir} onClick={() => toggleOpSort('volume')} title={t('projectDetailExtra.sortByVolume')} />
             <th style={{ padding: '0.75rem', textAlign: 'left' }}></th>
@@ -827,6 +836,7 @@ function ProjectOperationsTab({
                   </td>
                   <td style={{ padding: '0.75rem' }}>{detailLabelForOperation(root)}{partInactiveBadge(root)}</td>
                   <td style={{ padding: '0.75rem' }}>{root.phase_name}</td>
+                  <td style={{ padding: '0.75rem' }}>{operationToolsText(root)}</td>
                   <td style={{ padding: '0.75rem' }}>{cycleCell(root)}</td>
                   <td style={{ padding: '0.75rem' }}>{volumeCell(root)}</td>
                   <td style={{ padding: '0.75rem' }}>
@@ -3157,6 +3167,7 @@ function OperationModal({
     edit?.alt_oee_override != null ? String(Math.round(edit.alt_oee_override * 100)) : ''
   );
   const [alt_comment, setAlt_comment] = useState(edit?.alt_comment != null ? String(edit.alt_comment) : '');
+  const [toolIds, setToolIds] = useState<number[]>(() => (Array.isArray(edit?.tool_ids) ? edit.tool_ids.map(Number) : []));
   const [use_alternative_in_calculator, setUse_alternative_in_calculator] = useState(
     !!(edit?.use_alternative_in_calculator === 1 || edit?.use_alternative_in_calculator === true)
   );
@@ -3652,6 +3663,7 @@ function OperationModal({
           !hasAlt || alt_oee_override === '' ? null : Number(alt_oee_override) / 100,
         alt_comment: !hasAlt || !String(alt_comment).trim() ? null : String(alt_comment).trim(),
         use_alternative_in_calculator: hasAlt && use_alternative_in_calculator,
+        tool_ids: toolIds,
       };
       if (!edit) {
         body.volume_value = 0;
@@ -4023,6 +4035,13 @@ function OperationModal({
           <p style={{ fontSize: 13, color: '#555', margin: '4px 0' }}>{t('projectDetail.volumeHint')}</p>
           <label>{t('projectDetail.nests')} <input type="number" min={1} value={nests_count} onChange={(e) => setNests_count(Number(e.target.value))} style={{ marginLeft: 8, width: 60 }} /></label>
           <label>{t('projectDetail.oee')} <input type="number" min={0} max={100} step={0.01} placeholder={t('projectDetailExtra.oeePlaceholder')} title={t('projectDetailExtra.oeeOverrideTitle')} value={oee_override} onChange={(e) => setOee_override(e.target.value)} style={{ marginLeft: 8, width: 80 }} /></label>
+          <OperationToolsPicker
+            selectedIds={toolIds}
+            onChange={setToolIds}
+            phases={phases}
+            operationPhaseId={phase_id}
+            initialTools={edit?.tools}
+          />
           <div
             style={{
               marginTop: 12,

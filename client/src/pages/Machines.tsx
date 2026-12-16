@@ -8,6 +8,7 @@ import SearchableSelect from '../components/SearchableSelect';
 import MachineTypesMultiFilter from '../components/MachineTypesMultiFilter';
 import MachineStatusActiveProjectsModal from '../components/MachineStatusActiveProjectsModal';
 import MachineGroupsModal from '../components/MachineGroupsModal';
+import ToolsPanel from '../components/ToolsPanel';
 import StatusMultiFilter, { type ProjectStatusFilterValue } from '../components/StatusMultiFilter';
 import { joinCsvFilter } from '../utils/filterParams';
 import { digitsOnlyMachineLine, parseMachineLineForSave, toStoredMachineLine } from '../utils/machineLineInput';
@@ -105,6 +106,8 @@ export default function Machines() {
     const n = Number(new URLSearchParams(location.search).get('scenarioId'));
     return Number.isFinite(n) && n > 0 ? n : null;
   }, [location.search]);
+  /** Przełącznik widoku: lista maszyn albo lista narzędzi. */
+  const [view, setView] = useState<'machines' | 'tools'>('machines');
   const [list, setList] = useState<any[]>([]);
   const [types, setTypes] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -361,10 +364,43 @@ export default function Machines() {
     completeRowStatusChange(machineId, next);
   };
 
-  if (loading && list.length === 0 && !loadError) return <p>{t('common.loading')}</p>;
+  if (view === 'machines' && loading && list.length === 0 && !loadError) return <p>{t('common.loading')}</p>;
+  const viewTabStyle = (active: boolean) => ({
+    padding: '0.4rem 1.1rem',
+    border: '1px solid var(--cap-green)',
+    background: active ? 'var(--cap-green)' : 'white',
+    color: active ? 'white' : 'var(--cap-green)',
+    fontWeight: 600,
+    cursor: 'pointer',
+  });
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>{t('machines.title')}</h1>
+      <h1 style={{ marginTop: 0 }}>{view === 'tools' ? t('machineTools.title') : t('machines.title')}</h1>
+      {/* Narzędzia nie są częścią scenariuszy — przełącznik tylko w widoku produkcyjnym. */}
+      {scenarioId == null && (
+        <div role="tablist" aria-label={t('machineTools.switchLabel')} style={{ display: 'inline-flex', marginBottom: '1rem' }}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'machines'}
+            onClick={() => setView('machines')}
+            style={{ ...viewTabStyle(view === 'machines'), borderRadius: '4px 0 0 4px' }}
+          >
+            {t('machineTools.viewMachines')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'tools'}
+            onClick={() => setView('tools')}
+            style={{ ...viewTabStyle(view === 'tools'), borderRadius: '0 4px 4px 0', borderLeft: 'none' }}
+          >
+            {t('machineTools.viewTools')}
+          </button>
+        </div>
+      )}
+      {view === 'tools' && scenarioId == null ? <ToolsPanel /> : (
+      <>
       {loadError && (
         <p style={{ padding: '0.75rem', background: '#ffebee', color: '#c62828', borderRadius: 8, marginBottom: '1rem' }}>
           {loadError} {t('common.serverHint')}
@@ -656,6 +692,8 @@ export default function Machines() {
             completeRowStatusChange(g.machineId, g.next);
           }}
         />
+      )}
+      </>
       )}
     </div>
   );

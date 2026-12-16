@@ -124,6 +124,69 @@ function friendlyHttpError(res: Response, apiErr?: string | null): Error {
 }
 
 /** Build query string only from defined, non-empty params (no "undefined" in URL). */
+/** Narzędzie (zakładka Maszyny → Narzędzia). Wszystkie pola poza id są opcjonalne. */
+export type ToolRow = {
+  id: number;
+  /** true = typ nadany automatycznie z fazy procesu operacji (nie ręcznie). */
+  phase_auto?: boolean;
+  number_1: string | null;
+  number_2: string | null;
+  phase_id: number | null;
+  phase_name: string | null;
+  description: string | null;
+  nests_count: number | null;
+  references_count: number | null;
+  width_mm: number | null;
+  depth_mm: number | null;
+  height_mm: number | null;
+  weight_kg: number | null;
+  notes: string | null;
+  operations_count?: number;
+  created_at: string;
+  updated_at: string;
+};
+
+/** Narzędzie przypisane do operacji (skrócony opis zwracany razem z operacją). */
+/** Pozycja „operacja × narzędzie” (filtr wymiarów w kalkulatorze). */
+export type ToolOperationEntry = {
+  operation_id: number;
+  tool_id: number;
+  tool_label: string;
+  width_mm: number | null;
+  depth_mm: number | null;
+  height_mm: number | null;
+  client: string;
+  project: string;
+  project_status: string;
+  part_label: string;
+  sap: string;
+  phase_name: string;
+  machine: string;
+};
+
+export type OperationTool = {
+  id: number;
+  number_1: string | null;
+  number_2: string | null;
+  phase_id: number | null;
+  phase_name: string | null;
+  label: string;
+};
+
+export type ToolInput = {
+  number_1: string;
+  number_2: string;
+  phase_id: string;
+  description: string;
+  nests_count: string;
+  references_count: string;
+  width_mm: string;
+  depth_mm: string;
+  height_mm: string;
+  weight_kg: string;
+  notes: string;
+};
+
 function toQuery(params: Record<string, string | number | boolean | undefined | null>): string {
   const q = new URLSearchParams();
   Object.entries(params).forEach(([k, v]) => {
@@ -994,6 +1057,48 @@ export const api = {
         backup_at?: string;
       };
     },
+    downloadToolsExport: async () => {
+      let res: Response;
+      try {
+        res = await apiFetch(`${BASE}/admin/tools-export.xlsx${toQuery({ t: Date.now(), locale: apiLocale() })}`, { cache: 'no-store' });
+      } catch (e) {
+        throw mapFetchFailure(e);
+      }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw friendlyHttpError(res, (data as { error?: string }).error);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'narzedzia.xlsx';
+      a.click();
+      URL.revokeObjectURL(url);
+    },
+    importTools: async (file: File, confirm: string) => {
+      const fd = new FormData();
+      fd.append('confirm', confirm);
+      fd.append('file', file);
+      let res: Response;
+      try {
+        res = await apiFetch(`${BASE}/admin/tools-import`, { method: 'POST', body: fd });
+      } catch (e) {
+        throw mapFetchFailure(e);
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw friendlyHttpError(res, (data as { error?: string }).error);
+      return data as {
+        ok: boolean;
+        created: number;
+        updated: number;
+        unchanged: number;
+        skipped: number;
+        errors: string[];
+        backup_file?: string;
+        backup_at?: string;
+      };
+    },
     downloadDesignationsSonarTemplate: async (statuses: ('active' | 'inactive')[] = ['active', 'inactive']) => {
       let res: Response;
       try {
@@ -1579,6 +1684,14 @@ export const api = {
     update: (id: number, name: string, machine_ids?: number[]) =>
       request<any>(`/machine-groups/${id}`, { method: 'PUT', body: JSON.stringify({ name, machine_ids }) }),
     delete: (id: number) => request<void>(`/machine-groups/${id}`, { method: 'DELETE' }),
+  },
+  tools: {
+    list: () => request<ToolRow[]>('/tools'),
+    phases: () => request<{ id: number; name: string }[]>('/tools/phases'),
+    operations: () => request<ToolOperationEntry[]>('/tools/operations'),
+    create: (body: ToolInput) => request<ToolRow>('/tools', { method: 'POST', body: JSON.stringify(body) }),
+    update: (id: number, body: ToolInput) => request<ToolRow>(`/tools/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+    delete: (id: number) => request<void>(`/tools/${id}`, { method: 'DELETE' }),
   },
   nests: {
     list: () => request<any[]>('/nests'),

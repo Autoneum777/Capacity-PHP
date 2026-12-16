@@ -165,9 +165,14 @@ export default function AdminUsers() {
   const onDelete = async () => {
     if (!canDelete || !editingUser) return;
     if (!window.confirm(t('auth.deleteUserConfirm', { name: editingUser.display_name || editingUser.login }))) return;
-    await api.adminUsers.delete(editingUser.id);
-    closeModal();
-    await load();
+    setError(null);
+    try {
+      await api.adminUsers.delete(editingUser.id);
+      closeModal();
+      await load();
+    } catch (err: any) {
+      setError(err?.message || t('common.deleteError'));
+    }
   };
 
   const onResetPassword = async () => {

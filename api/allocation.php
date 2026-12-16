@@ -490,8 +490,8 @@ function allocation_execute(PDO $pdo): void
             'INSERT INTO operations (
                 project_id, part_id, phase_id, machine_id, cycle_time_seconds, volume_value, volume_unit, nests_count,
                 oee_override, capacity_percent, opf, sap, description, split_from_operation_id,
-                alt_cycle_time_seconds, alt_nests_count, alt_oee_override, alt_comment, use_alternative_in_calculator
-             ) VALUES (?, ?, ?, ?, ?, 0, \'weekly\', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, 0)'
+                alt_cycle_time_seconds, alt_nests_count, alt_oee_override, alt_comment, use_alternative_in_calculator, is_set
+             ) VALUES (?, ?, ?, ?, ?, 0, \'weekly\', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, 0, ?)'
         )->execute([
             (int) $op['project_id'],
             (int) $op['part_id'],
@@ -505,8 +505,20 @@ function allocation_execute(PDO $pdo): void
             $op['sap'],
             $op['description'],
             $operationId,
+            (int) ($op['is_set'] ?? 0) === 1 ? 1 : 0,
         ]);
         $childId = (int) $pdo->lastInsertId();
+        // Set zostaje setem: operacja potomna dostaje tych samych członków co matka (detal źródłowy wolumenu = part_id matki).
+        if ((int) ($op['is_set'] ?? 0) === 1) {
+            $pdo->prepare(
+                'INSERT INTO operation_set_members (operation_id, part_id, quantity_per_set)
+                 SELECT ?, part_id, quantity_per_set FROM operation_set_members WHERE operation_id = ?'
+            )->execute([$childId, $operationId]);
+        }
+        // Operacja potomna używa tych samych narzędzi co matka.
+        $pdo->prepare(
+            'INSERT OR IGNORE INTO operation_tools (operation_id, tool_id) SELECT ?, tool_id FROM operation_tools WHERE operation_id = ?'
+        )->execute([$childId, $operationId]);
         allocation_seed_years($pdo, (int) $op['project_id'], $operationId, $childId, $year, $moveWeekly, 'weekly', $month, $week);
         $projectId = (int) $op['project_id'];
         $partId = (int) $op['part_id'];

@@ -1469,6 +1469,8 @@ function write_operation_row(PDO $pdo, int $operationId): array
         ], $mode);
     }
     unset($row['detail_sap'], $row['detail_alias'], $row['detail_free'], $row['detail_designation']);
+    $row['tools'] = operation_tools_map($pdo, [$operationId])[$operationId] ?? [];
+    $row['tool_ids'] = array_map(static fn(array $tool): int => (int) $tool['id'], $row['tools']);
     return $row;
 }
 
@@ -1626,6 +1628,15 @@ function write_save_operation(PDO $pdo, int $projectId, ?int $operationId): void
                 $member->execute([$operationId, $setPartId]);
             }
         }
+        if (array_key_exists('tool_ids', $body)) {
+            try {
+                operation_tools_replace($pdo, $operationId, is_array($body['tool_ids']) ? $body['tool_ids'] : []);
+            } catch (InvalidArgumentException $toolError) {
+                $pdo->rollBack();
+                json_response(400, ['error' => $toolError->getMessage()]);
+            }
+        }
+        operation_tools_apply_phase($pdo, $operationId, (int) $fields['phase_id']);
         if ($volumeExplicit && $status === 200) {
             $pdo->prepare('DELETE FROM operation_volume_by_year WHERE operation_id = ?')->execute([$operationId]);
         }

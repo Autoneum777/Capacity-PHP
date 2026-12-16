@@ -22,6 +22,7 @@ function reports_group_labels(): array
         'designations' => 'Detale',
         'projects' => 'Projekty',
         'operations' => 'Operacje',
+        'tools' => 'Narzędzia',
         'volumes' => 'Wolumeny',
         'other' => 'Inne',
     ];
@@ -173,9 +174,25 @@ function reports_catalog(): array
             'group' => 'operations',
             'title' => 'Pełna lista operacji',
             'description' => 'Wszystkie operacje: projekt, detal, faza, maszyna, czas cyklu, gniazda, OEE, obciążenie, wolumen bazowy.',
-            'columns' => ['klient', 'projekt', 'status projektu', 'SAP', 'alias', 'opis', 'strona', 'faza', 'maszyna', 'typ maszyny', 'czas cyklu [s]', 'gniazda', 'OEE', '% obciążenia', 'wolumen', 'jednostka', 'OPF', 'aktywna', 'status detalu'],
+            'columns' => ['klient', 'projekt', 'status projektu', 'SAP', 'alias', 'opis', 'strona', 'faza', 'maszyna', 'typ maszyny', 'czas cyklu [s]', 'gniazda', 'OEE', '% obciążenia', 'wolumen', 'jednostka', 'OPF', 'aktywna', 'status detalu', 'narzędzia'],
             'uses' => ['projects'],
             'build' => 'reports_build_operations_full',
+        ],
+        'tools_list' => [
+            'group' => 'tools',
+            'title' => 'Lista narzędzi',
+            'description' => 'Wszystkie narzędzia: numer wewnętrzny, SAP, typ (faza procesu), opis, liczba gniazd i referencji, wymiary, waga, uwagi oraz liczba operacji, do których są przypisane.',
+            'columns' => ['numer wewnętrzny', 'SAP', 'typ (faza procesu)', 'opis', 'liczba gniazd', 'liczba referencji', 'szerokość [mm]', 'głębokość [mm]', 'wysokość [mm]', 'waga [kg]', 'uwagi', 'liczba operacji'],
+            'uses' => [],
+            'build' => 'reports_build_tools_list',
+        ],
+        'tools_operations' => [
+            'group' => 'tools',
+            'title' => 'Narzędzia i operacje, do których są przypisane',
+            'description' => 'Jeden wiersz = narzędzie przypisane do operacji: dane narzędzia oraz projekt, detal, faza, maszyna i gniazda operacji.',
+            'columns' => ['narzędzie: numer wewnętrzny', 'narzędzie: SAP', 'narzędzie: typ', 'klient', 'projekt', 'status projektu', 'SAP', 'alias', 'opis', 'faza', 'maszyna', 'typ maszyny', 'gniazda', 'aktywna'],
+            'uses' => ['projects'],
+            'build' => 'reports_build_tools_operations',
         ],
         'operations_alternative' => [
             'group' => 'operations',
@@ -761,8 +778,8 @@ function reports_build_operations_full(PDO $pdo, array $f): array
 {
     $pf = reports_project_filter($pdo, $f);
     $rows = [];
-    foreach ($pdo->query(
-        'SELECT ' . REPORTS_PART_COLUMNS . ", pt.side, p.client, p.name AS project, p.status AS project_status, ph.name AS phase,
+    $operations = $pdo->query(
+        'SELECT o.id AS operation_id, ' . REPORTS_PART_COLUMNS . ", pt.side, p.client, p.name AS project, p.status AS project_status, ph.name AS phase,
                 m.internal_number AS machine, m.type AS machine_type, o.cycle_time_seconds, o.nests_count, o.oee_override, o.capacity_percent,
                 o.volume_value, o.volume_unit, o.opf, o.is_active, COALESCE(pd.status, 'active') AS part_status
          FROM operations o
@@ -772,15 +789,75 @@ function reports_build_operations_full(PDO $pdo, array $f): array
          JOIN process_phases ph ON ph.id = o.phase_id
          LEFT JOIN part_designations pd ON pd.id = pt.designation_id
          WHERE $pf ORDER BY p.client, p.name, alias, ph.name, o.id"
-    ) as $r) {
+    )->fetchAll();
+    $toolsByOperation = operation_tools_map($pdo, array_map(static fn(array $r): int => (int) $r['operation_id'], $operations));
+    foreach ($operations as $r) {
+        $toolsText = implode(', ', array_map(
+            static fn(array $tool): string => (string) $tool['label'],
+            $toolsByOperation[(int) $r['operation_id']] ?? []
+        ));
         $rows[] = [
             (string) $r['client'], (string) $r['project'], (string) $r['project_status'], (string) $r['sap'], (string) $r['alias'], (string) $r['free_text'],
             (string) $r['side'], (string) $r['phase'], (string) $r['machine'], (string) $r['machine_type'], reports_num($r['cycle_time_seconds']),
             (int) $r['nests_count'], reports_num($r['oee_override']), reports_num($r['capacity_percent']), reports_num($r['volume_value']),
-            (string) $r['volume_unit'], (int) $r['opf'] === 1 ? rl('tak') : '', (int) $r['is_active'] === 1 ? rl('tak') : rl('nie'), reports_part_status($r['part_status']),
+            (string) $r['volume_unit'], (int) $r['opf'] === 1 ? rl('tak') : '', (int) $r['is_active'] === 1 ? rl('tak') : rl('nie'), reports_part_status($r['part_status']), $toolsText,
         ];
     }
-    return ['headers' => ['klient', 'projekt', 'status_projektu', 'sap', 'alias', 'opis', 'strona', 'faza', 'maszyna', 'typ_maszyny', 'czas_cyklu_s', 'gniazda', 'oee', 'procent_obciazenia', 'wolumen', 'jednostka', 'opf', 'aktywna', 'status_detalu'], 'rows' => $rows];
+    return ['headers' => ['klient', 'projekt', 'status_projektu', 'sap', 'alias', 'opis', 'strona', 'faza', 'maszyna', 'typ_maszyny', 'czas_cyklu_s', 'gniazda', 'oee', 'procent_obciazenia', 'wolumen', 'jednostka', 'opf', 'aktywna', 'status_detalu', 'narzedzia'], 'rows' => $rows];
+}
+
+/* ---------------------------------------------------------------------- */
+/* Narzędzia                                                              */
+/* ---------------------------------------------------------------------- */
+
+function reports_build_tools_list(PDO $pdo, array $f): array
+{
+    $rows = [];
+    foreach (tool_rows($pdo) as $tool) {
+        $rows[] = [
+            (string) ($tool['number_1'] ?? ''), (string) ($tool['number_2'] ?? ''), (string) ($tool['phase_name'] ?? ''), (string) ($tool['description'] ?? ''),
+            reports_num($tool['nests_count']), reports_num($tool['references_count']),
+            reports_num($tool['width_mm']), reports_num($tool['depth_mm']), reports_num($tool['height_mm']), reports_num($tool['weight_kg']),
+            (string) ($tool['notes'] ?? ''), (int) $tool['operations_count'],
+        ];
+    }
+    return [
+        'headers' => ['numer_wewnetrzny', 'sap', 'typ_faza_procesu', 'opis', 'liczba_gniazd', 'liczba_referencji', 'szerokosc_mm', 'glebokosc_mm', 'wysokosc_mm', 'waga_kg', 'uwagi', 'liczba_operacji'],
+        'rows' => $rows,
+    ];
+}
+
+function reports_build_tools_operations(PDO $pdo, array $f): array
+{
+    $pf = reports_project_filter($pdo, $f);
+    $rows = [];
+    foreach ($pdo->query(
+        'SELECT t.number_1 AS tool_number, t.number_2 AS tool_sap, tph.name AS tool_type, ' . REPORTS_PART_COLUMNS . ",
+                p.client, p.name AS project, p.status AS project_status, ph.name AS phase,
+                m.internal_number AS machine, m.type AS machine_type, o.nests_count, o.is_active
+         FROM operation_tools ot
+         JOIN tools t ON t.id = ot.tool_id
+         LEFT JOIN process_phases tph ON tph.id = t.phase_id
+         JOIN operations o ON o.id = ot.operation_id
+         JOIN parts pt ON pt.id = o.part_id
+         JOIN projects p ON p.id = o.project_id
+         JOIN machines m ON m.id = o.machine_id
+         JOIN process_phases ph ON ph.id = o.phase_id
+         LEFT JOIN part_designations pd ON pd.id = pt.designation_id
+         WHERE $pf
+         ORDER BY COALESCE(t.number_1, '') COLLATE NOCASE, COALESCE(t.number_2, '') COLLATE NOCASE, t.id, p.client, p.name, o.id"
+    ) as $r) {
+        $rows[] = [
+            (string) ($r['tool_number'] ?? ''), (string) ($r['tool_sap'] ?? ''), (string) ($r['tool_type'] ?? ''),
+            (string) $r['client'], (string) $r['project'], (string) $r['project_status'], (string) $r['sap'], (string) $r['alias'], (string) $r['free_text'],
+            (string) $r['phase'], (string) $r['machine'], (string) $r['machine_type'], (int) $r['nests_count'],
+            (int) $r['is_active'] === 1 ? rl('tak') : rl('nie'),
+        ];
+    }
+    return [
+        'headers' => ['narzedzie_numer_wewnetrzny', 'narzedzie_sap', 'narzedzie_typ', 'klient', 'projekt', 'status_projektu', 'sap', 'alias', 'opis', 'faza', 'maszyna', 'typ_maszyny', 'gniazda', 'aktywna'],
+        'rows' => $rows,
+    ];
 }
 
 function reports_build_operations_alternative(PDO $pdo, array $f): array

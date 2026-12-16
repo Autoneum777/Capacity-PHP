@@ -103,6 +103,52 @@ function admin_set_user_roles(PDO $pdo, int $userId, array $roleIds): void
         ->execute([$roleIds[0], admin_now(), $userId]);
 }
 
+/** Uprawnienia, które definiują „administratora”: zarządzanie użytkownikami i rolami. */
+const ADMIN_CORE_PERMISSIONS = ['user_management.edit', 'role_management.edit'];
+
+/** Liczba aktywnych użytkowników, którzy (przez swoje role) mogą zarządzać użytkownikami i rolami. */
+function admin_effective_admin_count(PDO $pdo): int
+{
+    $count = 0;
+    foreach ($pdo->query('SELECT id FROM users WHERE is_active = 1')->fetchAll(PDO::FETCH_COLUMN) as $userId) {
+        $permissions = permissions_for_user($pdo, (int) $userId);
+        if (array_diff(ADMIN_CORE_PERMISSIONS, $permissions) === []) {
+            $count++;
+        }
+    }
+    return $count;
+}
+
+/**
+ * Wykonuje zmianę w transakcji i cofa ją, jeśli po niej w systemie nie zostałby żaden aktywny administrator
+ * (a przed zmianą był przynajmniej jeden). $change zwraca true, gdy zmiana się udała; false → wycofanie bez błędu 400.
+ *
+ * @return bool true, gdy zmiana została zatwierdzona; false, gdy $change zwróciło false (zmiana wycofana)
+ */
+function admin_guard_last_admin(PDO $pdo, callable $change, string $message): bool
+{
+    $before = admin_effective_admin_count($pdo);
+    $pdo->beginTransaction();
+    try {
+        $ok = $change();
+        if ($ok === false) {
+            $pdo->rollBack();
+            return false;
+        }
+        if ($before > 0 && admin_effective_admin_count($pdo) === 0) {
+            $pdo->rollBack();
+            json_response(400, ['error' => $message]);
+        }
+        $pdo->commit();
+        return true;
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+}
+
 function admin_role_payload(PDO $pdo, array $row): array
 {
     $stmt = $pdo->prepare('SELECT permission_key FROM role_permissions WHERE role_id = ? ORDER BY permission_key');
@@ -324,20 +370,30 @@ function admin_handle_admin(string $method, string $path): bool
             if ($roles === []) {
                 json_response(400, ['error' => 'Wybierz rolę, która wymaga logowania.']);
             }
-            try {
-                $pdo->prepare('UPDATE users SET username = ?, email = ?, display_name = ?, is_active = ?, updated_at = ? WHERE id = ?')
-                    ->execute([
-                        $username !== '' ? $username : null,
-                        $email !== '' ? $email : null,
-                        $display !== '' ? $display : null,
-                        $active,
-                        admin_now(),
-                        $id,
-                    ]);
-            } catch (PDOException $e) {
+            $saved = admin_guard_last_admin(
+                $pdo,
+                static function () use ($pdo, $username, $email, $display, $active, $id, $roles): bool {
+                    try {
+                        $pdo->prepare('UPDATE users SET username = ?, email = ?, display_name = ?, is_active = ?, updated_at = ? WHERE id = ?')
+                            ->execute([
+                                $username !== '' ? $username : null,
+                                $email !== '' ? $email : null,
+                                $display !== '' ? $display : null,
+                                $active,
+                                admin_now(),
+                                $id,
+                            ]);
+                    } catch (PDOException) {
+                        return false;
+                    }
+                    admin_set_user_roles($pdo, $id, $roles);
+                    return true;
+                },
+                'Nie można zapisać zmian: w systemie musi pozostać co najmniej jeden aktywny administrator (użytkownik z uprawnieniami do zarządzania użytkownikami i rolami).'
+            );
+            if (!$saved) {
                 json_response(409, ['error' => 'Login lub e-mail jest już używany.']);
             }
-            admin_set_user_roles($pdo, $id, $roles);
             $fresh = get_user_by_id($pdo, $id);
             json_response(200, admin_user_payload($pdo, $fresh ?? $existing));
         }
@@ -346,9 +402,18 @@ function admin_handle_admin(string $method, string $path): bool
             if ($id === (int) $auth['user']['id']) {
                 json_response(400, ['error' => 'Nie można usunąć własnego konta.']);
             }
-            $gone = $pdo->prepare('DELETE FROM users WHERE id = ?');
-            $gone->execute([$id]);
-            if ($gone->rowCount() === 0) {
+            $removed = 0;
+            admin_guard_last_admin(
+                $pdo,
+                static function () use ($pdo, $id, &$removed): bool {
+                    $gone = $pdo->prepare('DELETE FROM users WHERE id = ?');
+                    $gone->execute([$id]);
+                    $removed = $gone->rowCount();
+                    return true;
+                },
+                'Nie można usunąć ostatniego administratora. Najpierw nadaj uprawnienia administratora innemu aktywnemu użytkownikowi.'
+            );
+            if ($removed === 0) {
                 json_response(404, ['error' => 'Not found']);
             }
             write_no_content();
@@ -474,7 +539,14 @@ function admin_handle_admin(string $method, string $path): bool
             if ((int) $used->fetchColumn() > 0) {
                 json_response(400, ['error' => 'Nie można usunąć roli przypisanej do użytkownika.']);
             }
-            $pdo->prepare('DELETE FROM roles WHERE id = ?')->execute([$id]);
+            admin_guard_last_admin(
+                $pdo,
+                static function () use ($pdo, $id): bool {
+                    $pdo->prepare('DELETE FROM roles WHERE id = ?')->execute([$id]);
+                    return true;
+                },
+                'Nie można usunąć tej roli: odebrałaby uprawnienia ostatniemu administratorowi.'
+            );
             write_no_content();
         }
     }
@@ -497,11 +569,18 @@ function admin_handle_admin(string $method, string $path): bool
             }
             $clean[$key] = true;
         }
-        $pdo->prepare('DELETE FROM role_permissions WHERE role_id = ?')->execute([$id]);
-        $insert = $pdo->prepare('INSERT INTO role_permissions (role_id, permission_key) VALUES (?, ?)');
-        foreach (array_keys($clean) as $key) {
-            $insert->execute([$id, $key]);
-        }
+        admin_guard_last_admin(
+            $pdo,
+            static function () use ($pdo, $id, $clean): bool {
+                $pdo->prepare('DELETE FROM role_permissions WHERE role_id = ?')->execute([$id]);
+                $insert = $pdo->prepare('INSERT INTO role_permissions (role_id, permission_key) VALUES (?, ?)');
+                foreach (array_keys($clean) as $key) {
+                    $insert->execute([$id, $key]);
+                }
+                return true;
+            },
+            'Nie można zapisać uprawnień: odebrałyby ostatniemu administratorowi możliwość zarządzania użytkownikami i rolami.'
+        );
         $stmt = $pdo->prepare('SELECT id, name, description, is_system, login_required FROM roles WHERE id = ?');
         $stmt->execute([$id]);
         json_response(200, admin_role_payload($pdo, $stmt->fetch()));

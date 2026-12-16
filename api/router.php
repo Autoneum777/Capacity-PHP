@@ -73,6 +73,7 @@ require_once __DIR__ . '/scenario.php';
 require_once __DIR__ . '/allocation.php';
 require_once __DIR__ . '/calloffs.php';
 require_once __DIR__ . '/machine_groups.php';
+require_once __DIR__ . '/tools.php';
 require_once __DIR__ . '/admin.php';
 require_once __DIR__ . '/project_copy.php';
 
@@ -81,6 +82,10 @@ if (str_starts_with($path, '/auth/') || $path === '/auth') {
 }
 
 if (handle_machine_groups($method, $path)) {
+    exit;
+}
+
+if (handle_tools($method, $path)) {
     exit;
 }
 

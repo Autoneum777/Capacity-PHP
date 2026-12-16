@@ -970,6 +970,8 @@ function project_detail(PDO $pdo, int $id): ?array
         'operation_id'
     );
 
+    $toolsByOperation = operation_tools_map($pdo, $operationIds);
+
     $operationRows = [];
     foreach ($operations as $operation) {
         $operationId = (int) $operation['id'];
@@ -979,6 +981,8 @@ function project_detail(PDO $pdo, int $id): ?array
             ['volume_value', 'oee_override', 'capacity_percent', 'alt_cycle_time_seconds', 'alt_oee_override']
         );
         $operation['volume_by_year'] = volume_rows($volumeByOperation[$operationId] ?? []);
+        $operation['tools'] = $toolsByOperation[$operationId] ?? [];
+        $operation['tool_ids'] = array_map(static fn(array $tool): int => (int) $tool['id'], $operation['tools']);
         if ((int) ($operation['is_set'] ?? 0) === 1) {
             $members = [];
             foreach ($membersByOperation[$operationId] ?? [] as $member) {

@@ -184,6 +184,10 @@ function project_copy_run(PDO $pdo, int $sourceId): void
                     $splitPairs[$newOperationId] = (int) $oldSplit;
                 }
 
+                $pdo->prepare(
+                    'INSERT OR IGNORE INTO operation_tools (operation_id, tool_id) SELECT ?, tool_id FROM operation_tools WHERE operation_id = ?'
+                )->execute([$newOperationId, $oldOperationId]);
+
                 $memberStmt = $pdo->prepare('SELECT * FROM operation_set_members WHERE operation_id = ?');
                 $memberStmt->execute([$oldOperationId]);
                 foreach ($memberStmt->fetchAll() as $member) {

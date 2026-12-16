@@ -237,9 +237,14 @@ export default function AdminRoles() {
   const deleteRole = async () => {
     if (!canEdit || !editingRole || editingRole.is_system) return;
     if (!window.confirm(t('auth.deleteRoleConfirm', { name: editingRole.name }))) return;
-    await api.adminRoles.delete(editingRole.id);
-    closeModal();
-    await load();
+    setError(null);
+    try {
+      await api.adminRoles.delete(editingRole.id);
+      closeModal();
+      await load();
+    } catch (e: any) {
+      setError(e.message || t('common.deleteError'));
+    }
   };
 
   const displayRoles = useMemo(() => {
